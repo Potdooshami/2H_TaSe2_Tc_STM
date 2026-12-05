@@ -59,9 +59,9 @@ def load_C05(pa=pa,df=df):
     return df
 def load_H03(pa=pa,df=df):    
     idx_final = [0,6,7,5,3,1]
-    p = pa[0]
-    for idt in range(len(p)):
-        p[idt][0], p[idt][1] = p[idt][1], p[idt][0]
+    # k1, k2 순서를 바꾼 새 리스트를 만든다. 넘겨받은 pa, df 는 건드리지 않으므로 여러 번 불러도 결과가 같다
+    p = [[ph[1], ph[0], *ph[2:]] for ph in pa[0]]
+    df = df.copy()
     df['phase'] = p
     df = df.iloc[idx_final]
     return df

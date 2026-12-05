@@ -68,3 +68,10 @@ docs/new_temp_90100/H03_90_100K_100Kshort_2026-10-20_16-49-26.png
 assets/H07/
 assets/**/*.png
 __marimo__/
+test_marimo.py
+z06_test_marimo.py
+marimo_tutorial/m01_reactivity.py
+marimo_tutorial/m02_ui_elements.py
+marimo_tutorial/m03_stm_cdw_explorer.py
+marimo_tutorial/m04_layout_and_data.py
+marimo_tutorial/m05_state_and_app.py
