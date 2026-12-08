@@ -1,0 +1,37 @@
+{
+  "T_K": 78,
+  "dataset_fns": "2HTaSe2_bad_78K097",
+  "df_row": 0,
+  "image": "φ1",
+  "mode": "kdir",
+  "p1_xy_px": [
+    1130.0,
+    1579.0
+  ],
+  "p2_xy_px": [
+    967.8165224772056,
+    1093.3658582650792
+  ],
+  "length_nm": 39.99999999999999,
+  "nm_per_px": 0.078125,
+  "image_shape_HW": [
+    2048,
+    2048
+  ],
+  "l_nm": 40.0,
+  "dir_case": "b_i",
+  "crop_w_nm": 5.0,
+  "is_average": false,
+  "avg_w_nm": null,
+  "soliton_fit": true,
+  "xi_nm": 1.3184074589788053,
+  "xi_err_nm": 0.021232610757803114,
+  "s0_nm": 16.62702600910203,
+  "sgn": -1,
+  "rms": 0.05640179805525865,
+  "git_commit": "576302c",
+  "git_dirty": false,
+  "notebook_git_status": "??",
+  "saved_at": "2026-12-08 21:04:00",
+  "figure": "assets\\I03\\line_profile\\2026-12-08_21-03-59\\I03_line_profile_whole_2026-12-08_21-03-59.svg"
+}
