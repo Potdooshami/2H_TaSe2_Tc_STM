@@ -1,11 +1,11 @@
 import marimo
 
 __generated_with = "0.25.2"
-app = marimo.App(width="medium", layout_file="layouts/I03_dw_width.grid.json")
-
-with app.setup:
-    # Initialization code that runs before all other cells
-    pass
+app = marimo.App(
+    width="medium",
+    layout_file="layouts/I03_dw_width.grid.json",
+    auto_download=["ipynb"],
+)
 
 
 @app.cell(hide_code=True)
@@ -119,22 +119,27 @@ def _(FileManager):
             'notebook_git_status': None if _nb is None else (_nb[:2].strip() or 'clean'),  # '??' = 미추적, 'M' = 수정됨
         }
 
-    def save_fig(fig, block, params=None):
+    def save_fig(fig, block, params=None, name='whole', stamp=None):
         """assets/I03/<block>/<timestamp>/ 에 svg 로 저장하고 경로를 출력, 반환.
 
         params (dict) 를 주면 같은 이름의 .json 에 설정값 + git 정보 + 저장 시각을 같이 저장한다 (나중에 재현용).
+        name: 파일 이름의 그림 구분 ('whole', 'crop' 등).
+        stamp: 이미 만든 timestamp 폴더에 같이 넣을 때 그 timestamp (None 이면 새로 만든다). 반환한 경로의 폴더 이름이 timestamp.
         """
         import json
         from datetime import datetime
 
         fm = FileManager('assets', 'I03', block)
-        fm.timestamp()
-        fn = fm.get_filepath('whole', 'svg')
+        if stamp is None:
+            fm.timestamp()
+        else:
+            fm.id_tmp = stamp
+        fn = fm.get_filepath(name, 'svg')
         fig.savefig(fn)
         print(fn)
         if params is not None:
             _meta = {**params, **_git_info(), 'saved_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'figure': str(fn)}
-            with open(fm.get_filepath('whole', 'json'), 'w', encoding='utf-8') as _f:
+            with open(fm.get_filepath(name, 'json'), 'w', encoding='utf-8') as _f:
                 json.dump(_meta, _f, ensure_ascii=False, indent=2, default=float)   # numpy 숫자는 float 로
         return fn
 
@@ -225,16 +230,16 @@ def _(mo):
 def _(T, mo):
     # selector 1: 온도, selector 2: φ1–φ3 (k1–k3) 또는 topography, selector 3: 선분 선택 방식
     t_select = mo.ui.dropdown(options={f'{_t}K': _i for _i, _t in enumerate(T)}, value=f'{T[0]}K', label='온도')
-    k_select = mo.ui.dropdown(options={'φ1': 0, 'φ2': 1, 'φ3': 2, 'topography': 'topo'}, value='φ1', label='이미지')
+    k_select = mo.ui.dropdown(options={'φ1': 0, 'φ2': 1, 'φ3': 2, 'topography': 'topo'}, value='φ3', label='이미지')
     mode_select = mo.ui.dropdown(options={'① p1, p2 (slider)': 'pts', '② 드래그 (Shift)': 'drag',
                                           '③ p1 + l (FFT peak 방향)': 'kdir'},
-                                 value='① p1, p2 (slider)', label='선분 선택')
+                                 value='③ p1 + l (FFT peak 방향)', label='선분 선택')
     mo.hstack([t_select, k_select, mode_select], justify='start', gap=2)
     return k_select, mode_select, t_select
 
 
 @app.cell(hide_code=True)
-def _(df, np):
+def _(cs, df, np):
     # φ_i 에 대응하는 FFT peak = k123 의 몇 번째 행인가.
     # 원래 phase i 는 k123[i] 로 계산했다 (B01, C02, H01, H02 모두 kdisplacementmap(arr, k123[i]/3, σ)).
     # loader.load_H03 가 phase 의 k1/k2 순서만 바꾸고 k123 은 그대로 두므로 φ1 <-> k123[1], φ2 <-> k123[0], φ3 <-> k123[2].
@@ -265,11 +270,30 @@ def _(df, np):
         이상적인 삼각 격자면 b_i 에서 30° 돌아간 방향, 길이 = 격자상수 a0 (0.3436 nm).
         이미지가 찌그러져 있으면 (드리프트 등) 찌그러진 실제 격자를 그대로 따라간다.
         """
-        _bi, _ = _b_vec(it, key)
-        _bj, _ = _b_vec(it, (key + 1) % 3)
-        _a = np.linalg.solve(np.array([_bi, _bj]), [1.0, 0.0])      # pixel
+        _a = _a_px(it, key)
         _len_nm = np.linalg.norm(_a)*df['nano'].iloc[it]/df['sz'].iloc[it]
         return _a/np.linalg.norm(_a), _len_nm
+
+    def _a_px(it, key):
+        """φ_key 의 원자 격자벡터 a_i (pixel, (x, y)). a_i · b_i = 1, a_i · b_{i+1} = 0 (b 는 cycle/px)"""
+        _bi, _ = _b_vec(it, key)
+        _bj, _ = _b_vec(it, (key + 1) % 3)
+        return np.linalg.solve(np.array([_bi, _bj]), [1.0, 0.0])
+
+    def get_lattice_metric(it):
+        """격자 보정 metric g (nm²/px², 2×2 대칭): pixel 벡터 v 의 실제 길이를 |v| = sqrt(vᵀ g v) (nm) 로 준다.
+
+        조건: 세 원자 격자벡터 a1, a2, a3 (pixel) 의 실제 길이가 모두 a0 (= cs.A0_NM).
+        aᵢᵀ g aᵢ = a0² (i = 1–3) 는 미지수 g11, g12, g22 의 연립 1차 방정식 3 개라 g 가 하나로 정해진다.
+        (이상적인 삼각 격자는 a1, a2, a3 의 길이가 같고 서로 120° 라서, 이 세 조건이 각도까지 맞춘다)
+        왜곡이 없으면 g = (nano/sz)² · I (방향과 무관한 공칭 nm/px). a_i 방향으로의 보정 계수는 정확히 a0 / |a_i|.
+        """
+        _rows = []
+        for _k in range(3):
+            _ax, _ay = _a_px(it, _k)
+            _rows.append([_ax**2, 2*_ax*_ay, _ay**2])
+        _g11, _g12, _g22 = np.linalg.solve(np.array(_rows), np.full(3, cs.A0_NM**2))
+        return np.array([[_g11, _g12], [_g12, _g22]])
 
     def get_image(it, key):
         """df 행 it 의 이미지와 표시 정보 (이미지, 이름, 값 라벨, colormap). key = 0–2 (φ1–φ3) 또는 'topo'"""
@@ -278,7 +302,7 @@ def _(df, np):
             return df['arr_clns'].iloc[it]*1e12, 'topography', 'z (pm)', 'gray'
         return df['phase'].iloc[it][key], f'φ{key + 1}', r'$\phi$ (rad)', 'jet'  # 저장된 unwrapped φ
 
-    return get_a_dir, get_image, get_k_dir
+    return get_a_dir, get_image, get_k_dir, get_lattice_metric
 
 
 @app.cell(hide_code=True)
@@ -354,10 +378,13 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     # ③ 선분 길이 l (nm). p2 = p1 + l × (FFT peak 방향 단위 벡터)
-    l_nm = mo.ui.number(start=0.1, step=0.1, value=20, label='l (nm)')
+    l_nm = mo.ui.number(start=0.1, step=0.1, value=30, label='l (nm)')
     # ③ 방향 기준 토글 (pill switch). 꺼짐 = case 1: φ_i 의 FFT peak b_i 방향 / 켜짐 = case 2: 원자 격자벡터 a_i 방향
-    dir_switch = mo.ui.switch(value=False)
-    return dir_switch, l_nm
+    dir_switch = mo.ui.switch(value=True)
+    # 거리 축척 토글 (①②③ 공통). 꺼짐 = 공칭 (모든 방향 nano/sz) / 켜짐 = 격자 보정 (a1, a2, a3 길이가 모두 a0 가 되는 metric,
+    # get_lattice_metric). 켜면 ③ 의 l 환산, profile 의 s 축 (→ ξ, 폭), 길이, 평균 폭, 크롭 축이 모두 보정된 축척을 쓴다
+    lat_corr_switch = mo.ui.switch(value=True)
+    return dir_switch, l_nm, lat_corr_switch
 
 
 @app.cell(hide_code=True)
@@ -409,6 +436,7 @@ def _(
     img_H,
     img_W,
     l_nm,
+    lat_corr_switch,
     mo,
     mode_select,
     p1_click_ax,
@@ -425,11 +453,15 @@ def _(
     # ③ p1 (① 과 같은 x1, y1 을 같이 쓴다) + 길이 l (nm)
     # ①, ③ 의 p1 은 slider / 숫자 칸 / 이미지 클릭 세 가지로 정할 수 있다 (셋 다 같은 state 를 고친다)
     _click_ui = mo.vstack([mo.md('**p1 클릭**: 아래 이미지를 클릭하면 그 점이 p1 이 된다 (드래그 없이 클릭)'), p1_click_ax])
+    # 거리 축척 (세 방식 공통)
+    _scale_ui = mo.hstack([mo.md('**거리 축척**: 공칭 (nano/sz)'), lat_corr_switch,
+                           mo.md('격자 보정 (|a1| = |a2| = |a3| = a0)')], justify='start', gap=0.5)
     if mode_select.value == 'pts':
         _ui = mo.vstack([
             mo.md(f'선분 (이미지 {img_H}×{img_W} px). 숫자 칸에 pixel 값을 직접 넣을 수 있다'),
             mo.hstack([mo.md('**p1**'), x1, x1_num, y1, y1_num], justify='start', gap=1),
             mo.hstack([mo.md('**p2**'), x2, x2_num, y2, y2_num], justify='start', gap=1),
+            _scale_ui,
             _click_ui,
         ])
     elif mode_select.value == 'kdir':
@@ -438,19 +470,22 @@ def _(
             mo.hstack([mo.md('**p1**'), x1, x1_num, y1, y1_num], justify='start', gap=1),
             mo.hstack([mo.md('**방향**: case 1 φ_i (FFT peak b_i)'), dir_switch, mo.md('case 2 a_i (원자 unit cell)')],
                       justify='start', gap=0.5),
-            l_nm,
+            mo.hstack([l_nm], justify='start'),
+            _scale_ui,
             _click_ui,
         ])
     else:
-        _ui = mo.vstack([mo.md('그림 위에서 **Shift 를 누른 채 드래그**: 시작점 = p1, 끝점 = p2'), drag_ax])
+        _ui = mo.vstack([mo.md('그림 위에서 **Shift 를 누른 채 드래그**: 시작점 = p1, 끝점 = p2'), _scale_ui, drag_ax])
     _ui
     return
 
 
 @app.cell(hide_code=True)
 def _(mo):
-    # snap 버튼: 누르면 아래 셀이 지금 보이는 profile/이미지 그림을 assets/I03/line_profile/ 에 저장
+    # snap 버튼: 누르면 아래 셀이 지금 보이는 그림 (profile + 이미지 + topography 크롭) 을 assets/I03/line_profile/ 에 저장
     snap_btn = mo.ui.run_button(label='snap')
+    # topography 크롭 직사각형 폭 w (nm). 선분을 중심으로 양쪽에 w/2 씩
+    crop_w_nm = mo.ui.number(start=0.1, step=0.1, value=5, label='크롭 폭 w (nm)')
     # is_average: 켜면 line profile 을 선분에 수직 방향으로 폭 avg_w_nm 만큼 평균한다 (꺼지면 선분 위 값 그대로)
     is_average = mo.ui.checkbox(value=False, label='is_average')
     avg_w_nm = mo.ui.number(start=0.1, step=0.1, value=1.0, label='평균 폭 (nm)')
@@ -459,7 +494,7 @@ def _(mo):
     # profile 그림에 s0 ± w/2 로 칠할 폭의 정의 (imagingPhase/soliton.py 의 WIDTH_FACTORS 키)
     width_def = mo.ui.dropdown(options={'πξ': 'pi_xi', 'FWHM (dφ/ds)': 'fwhm', '10–90 %': '10_90'},
                                value='πξ', label='폭 정의')
-    return avg_w_nm, is_average, snap_btn, soliton_fit, width_def
+    return avg_w_nm, crop_w_nm, is_average, snap_btn, soliton_fit, width_def
 
 
 @app.cell(hide_code=True)
@@ -474,10 +509,12 @@ def _(
     get_a_dir,
     get_image,
     get_k_dir,
+    get_lattice_metric,
     imfft,
     is_average,
     k_select,
     l_nm,
+    lat_corr_switch,
     mo,
     mode_select,
     np,
@@ -493,14 +530,30 @@ def _(
     y1,
     y2,
 ):
-    # 선분 (p1, p2) 정하기 -> 출력 1: line profile (가로축 = p1 에서의 거리, nm) / 출력 2: 이미지 위에 선분 표시
+    # 선분 (p1, p2) 정하기 -> 그림 한 장: line profile | 이미지 + 선분 / topography 크롭 | topography + 크롭 영역
     # (x, y) 순서. ② 에서 아직 드래그하지 않았으면 ① slider 선분을 그대로 보여 준다
+    from scipy.ndimage import map_coordinates as _mapc
     _it, _key = t_select.value, k_select.value
     _img, _name, _vlabel, _cmap = get_image(_it, _key)
     _H, _W = _img.shape
-    _nm_per_px = df['nano'].iloc[_it]/df['sz'].iloc[_it]
+    _nm_per_px = df['nano'].iloc[_it]/df['sz'].iloc[_it]          # 공칭 축척 (모든 방향 같음)
     _xy1, _xy2 = (x1.value, y1.value), (x2.value, y2.value)
     _note, _err = None, None
+    # 거리 축척. 격자 보정이면 metric g (a_iᵀ g a_i = a0², nm²/px²) 로 방향 v (pixel 단위벡터) 의 1 px 길이 = sqrt(vᵀ g v) nm.
+    # 공칭이면 g = (nano/sz)² I 와 같다 (모든 방향 nano/sz)
+    # 격자 보정 metric 은 토글과 상관없이 늘 계산해 둔다 (그림 축은 토글을 따르고, 수치는 공칭·보정 둘 다 출력하기 위함)
+    _g_nom = (_nm_per_px**2)*np.eye(2)
+    _g_lat = get_lattice_metric(_it)
+    if np.any(np.linalg.eigvalsh(_g_lat) <= 0):
+        _g_lat = None                                              # 양의 정부호가 아니면 보정값은 못 낸다
+        if lat_corr_switch.value:
+            _err = '**격자 보정 metric 이 양의 정부호가 아니다** (a1–a3 추정이 이상함). 거리 축척을 공칭으로 바꾸세요.'
+    _g = _g_lat if (lat_corr_switch.value and _g_lat is not None) else _g_nom
+
+    def _scale(v):
+        # 방향 v (x, y) 로 1 px 의 실제 길이 (nm/px)
+        v = np.asarray(v, dtype=float)
+        return float(np.sqrt(v @ _g @ v))
     if mode_select.value == 'drag':
         if hasattr(drag_ax.value, 'vertices'):                    # lasso 선택: 첫 점 = 드래그 시작, 마지막 점 = 끝
             _xy1, _xy2 = drag_ax.value.vertices[0], drag_ax.value.vertices[-1]
@@ -522,12 +575,13 @@ def _(
             else:
                 _u = _ub
                 _dir_txt = f'case 1: b{_key + 1} = {_name} 의 FFT peak (k123[{_ik}])'
-            _l_px = l_nm.value/_nm_per_px                         # nm -> pixel
+            # l 의 nm -> pixel 환산: 방향 u 의 축척으로 (거리 축척 토글에 따라 공칭 또는 격자 보정)
+            _l_px = l_nm.value/_scale(_u)
             _xy2 = (_xy1[0] + _l_px*_u[0], _xy1[1] + _l_px*_u[1])
             _ang = np.degrees(np.arctan2(-_u[1], _u[0]))           # 화면 기준 각도 (x 축에서 반시계, y 축이 아래로 증가하므로 부호 반전)
             _note = mo.md(f'_{_dir_txt}. 방향 (x, y) = ({_u[0]:.3f}, {_u[1]:.3f}), 화면 각도 {_ang:.1f}°, '
-                          f'l = {l_nm.value:g} nm = {_l_px:.1f} px ({_nm_per_px:.4f} nm/px)_')
-            if not (0 <= _xy2[0] <= _W - 1 and 0 <= _xy2[1] <= _H - 1):
+                          f'l = {l_nm.value:g} nm = {_l_px:.1f} px_')
+            if _err is None and not (0 <= _xy2[0] <= _W - 1 and 0 <= _xy2[1] <= _H - 1):
                 _err = (f'**p2 가 이미지 밖이다**: p2 = (x {_xy2[0]:.1f}, y {_xy2[1]:.1f}), 이미지 범위 x 0–{_W - 1}, y 0–{_H - 1}. '
                         f'p1 을 옮기거나 l 을 줄이세요.')
 
@@ -542,16 +596,36 @@ def _(
         _len_px = np.linalg.norm(_p2 - _p1)
         _n = int(np.ceil(_len_px)) + 1
         _prof = imfft.get_line_profile(_img, _p1, _p2, _n)
-        _s_nm = np.linspace(0, _len_px, _n)*_nm_per_px
+        # 선분 방향 u, 법선 n (pixel 좌표에서 u 를 +90° 돌린 것) 의 축척. 아래의 모든 nm <-> px 환산은 이 둘로 한다
+        #   선분 방향 (s 축, 길이, ξ·폭, lock-in σ): _f_u / 법선 방향 (평균 폭, 크롭 폭, 크롭 t 축): _f_n
+        _uL = (np.array(_xy2, dtype=float) - np.array(_xy1, dtype=float))/_len_px if _len_px > 0 else np.array([1.0, 0.0])
+        _nL = np.array([-_uL[1], _uL[0]])
+        _f_u, _f_n = _scale(_uL), _scale(_nL)
+        # 격자 보정에서는 pixel 에서 직교인 u, n 이 실제 공간에서는 정확히 직교가 아닐 수 있다 (metric 의 비대각 성분)
+        _un_ang = float(np.degrees(np.arccos(np.clip((_uL @ _g @ _nL)/(_f_u*_f_n), -1, 1))))
+        if lat_corr_switch.value:
+            _scale_txt = (f'거리 축척 **격자 보정**: 선분 방향 {_f_u:.4f} nm/px (공칭 {_nm_per_px:.4f} 의 ×{_f_u/_nm_per_px:.4f}), '
+                          f'법선 방향 {_f_n:.4f} nm/px (×{_f_n/_nm_per_px:.4f}), 실제 공간에서 u–n 각도 {_un_ang:.1f}°'
+                          + (' (90° 와 1° 넘게 차이: 크롭 직사각형이 실제로는 평행사변형)' if abs(_un_ang - 90) > 1 else ''))
+        else:
+            _scale_txt = f'거리 축척 **공칭**: 모든 방향 {_nm_per_px:.4f} nm/px (nano/sz)'
+        _scale_note = mo.md(f'_{_scale_txt}_')
+        _s_nm = np.linspace(0, _len_px, _n)*_f_u
+        # 공칭·보정 둘 다 출력용. 선분 방향 거리는 pixel 길이 × 축척이므로, 그림 축 (현재 축척) 의 값에 비를 곱하면 다른 축척의 값이 된다
+        _fu_lat = float(np.sqrt(_uL @ _g_lat @ _uL)) if _g_lat is not None else float('nan')
+        _to_nom, _to_lat = _nm_per_px/_f_u, _fu_lat/_f_u
+
+        def _nl(v, d=3):
+            # 그림 축 값 v -> (공칭, 보정) 문자열
+            return (f'{v*_to_nom:.{d}f}', f'{v*_to_lat:.{d}f}' if np.isfinite(_to_lat) else '—')
 
         # is_average: 선분에 수직 방향 (t) 으로 폭 w 안을 약 1 px 간격, t = 0 을 포함하는 대칭 sampling 으로 읽어 t 방향 평균
         # (아래 크롭 셀과 같은 방식. 이미지 밖은 NaN 으로 두고 평균에서 뺀다)
         _band, _avg_note = None, None
         if is_average.value and _len_px > 0:
-            from scipy.ndimage import map_coordinates as _mapc
             _u = (np.array(_xy2) - np.array(_xy1))/_len_px            # 선분 방향 (x, y)
             _nv = np.array([-_u[1], _u[0]])                           # 법선 (x, y)
-            _w_px = avg_w_nm.value/_nm_per_px
+            _w_px = avg_w_nm.value/_f_n                               # 법선 방향 축척
             _m = max(int(np.ceil(_w_px/2)), 1)
             _t = np.arange(-_m, _m + 1)*(_w_px/2/_m)                  # 폭 방향 sampling (px)
             _S, _Tt = np.meshgrid(np.linspace(0, _len_px, _n), _t)    # (len(t), n)
@@ -573,34 +647,80 @@ def _(
                 _fit_note = mo.callout(mo.md('soliton fit 은 φ1–φ3 에서만 한다 (topography 는 건너뜀).'), kind='warn')
             else:
                 _sfit = sol.fit_soliton(_s_nm, _prof)
-                _sig_nm = LOCKIN_SIGMA_PX[int(T[_it])]*_nm_per_px
+                _sig_nm = LOCKIN_SIGMA_PX[int(T[_it])]*_f_u          # lock-in σ (px) 를 선분 방향 nm 로
                 if not _sfit['ok']:
                     _fit_note = mo.callout(mo.md(f'soliton fit 실패: {_sfit["msg"]}'), kind='warn')
                     _sfit = None
                 else:
                     _wd = _sfit['widths']
-                    _txt = (f'**soliton fit** (계단 {"+" if _sfit["sgn"] > 0 else "−"}2π/3 고정): '
-                            f'ξ = {_sfit["xi"]:.3f} ± {_sfit["xi_err"]:.3f} nm, s0 = {_sfit["s0"]:.2f} ± {_sfit["s0_err"]:.2f} nm, '
-                            f'πξ = {_wd["pi_xi"]:.3f} nm, FWHM(dφ/ds) = {_wd["fwhm"]:.3f} nm, 10–90 % = {_wd["10_90"]:.3f} nm, '
-                            f'잔차 RMS = {_sfit["rms"]:.3f} rad, lock-in σ = {_sig_nm:.2f} nm')
+                    # 길이 단위 값은 공칭·격자 보정 두 열로. 그림 축이 어느 쪽인지 표에 적는다
+                    _rows = [('ξ', _sfit['xi'], _sfit['xi_err'], 3), ('s0', _sfit['s0'], _sfit['s0_err'], 2),
+                             ('πξ', _wd['pi_xi'], None, 3), ('FWHM (dφ/ds)', _wd['fwhm'], None, 3),
+                             ('10–90 %', _wd['10_90'], None, 3), ('lock-in σ', _sig_nm, None, 2)]
+                    _tbl = ['| (nm) | 공칭 (nano/sz) | 격자 보정 |', '|---|---|---|']
+                    for _lab, _v, _e, _d in _rows:
+                        _a, _b = _nl(_v, _d)
+                        if _e is not None:
+                            _ea, _eb = _nl(_e, _d)
+                            _a, _b = f'{_a} ± {_ea}', (f'{_b} ± {_eb}' if _b != '—' else _b)
+                        _tbl.append(f'| {_lab} | {_a} | {_b} |')
+                    _txt = (f'**soliton fit** (계단 {"+" if _sfit["sgn"] > 0 else "−"}2π/3 고정), 잔차 RMS = {_sfit["rms"]:.3f} rad. '
+                            f'그림 축은 **{"격자 보정" if lat_corr_switch.value else "공칭"}** 기준\n\n' + '\n'.join(_tbl))
                     _fit_note = mo.md(_txt)
                     if _sfit['xi'] <= _sig_nm:
                         _fit_note = mo.vstack([_fit_note, mo.callout(mo.md(
                             f'ξ ({_sfit["xi"]:.3f} nm) 가 lock-in 평활화 σ ({_sig_nm:.2f} nm) 이하다. '
                             '측정 폭이 평활화로 넓어졌을 수 있어 실제 ξ 는 이보다 작을 수 있다.'), kind='warn')])
 
-        _fig, (_ax0, _ax1) = plt.subplots(1, 2, figsize=(9, 3.6), constrained_layout=True)
+        # topography 크롭: 선분 p1 -> p2 를 긴 변, 폭 w 를 짧은 변으로 하는 (기울어진) 직사각형.
+        # 점 r = p1 + s·u + t·n (s ∈ [0, L], t ∈ [-w/2, w/2]) 을 1 px 간격으로 1차 보간 sampling. 가로 = s (profile 과 같은 점), 세로 = t
+        _topo, _, _zlabel, _ = get_image(_it, 'topo')                 # 크롭은 φ 를 골라도 항상 topography (pm)
+        _uc = (np.array(_xy2) - np.array(_xy1))/_len_px if _len_px > 0 else np.array([1.0, 0.0])   # 선분 방향 (x, y)
+        _nc = np.array([-_uc[1], _uc[0]])                             # 법선 (x, y)
+        _wc_px = crop_w_nm.value/_f_n                                 # 법선 방향 축척
+        _mc = max(int(np.ceil(_wc_px/2)), 1)
+        _tc = np.arange(-_mc, _mc + 1)*(_wc_px/2/_mc)                 # 폭 방향 sampling (px). 대칭이라 t = 0 (선분 위) 줄이 꼭 있다
+        _Sc, _Tc = np.meshgrid(np.linspace(0, _len_px, _n), _tc)      # (len(t), n)
+        _crop = _mapc(_topo, [_xy1[1] + _Sc*_uc[1] + _Tc*_nc[1], _xy1[0] + _Sc*_uc[0] + _Tc*_nc[0]],
+                      order=1, mode='constant', cval=np.nan)          # 이미지 밖은 NaN. (행, 열) = (y, x) 순서
+        _n_out = int(np.isnan(_crop).sum())
+        _xy1a, _xy2a = np.array(_xy1, dtype=float), np.array(_xy2, dtype=float)
+        _corners = np.array([_xy1a - _nc*_wc_px/2, _xy2a - _nc*_wc_px/2, _xy2a + _nc*_wc_px/2,
+                             _xy1a + _nc*_wc_px/2, _xy1a - _nc*_wc_px/2])
+        _zlim = np.percentile(_topo, [1, 99])                         # 튀는 점 때문에 어두워지지 않게 1–99 % 로 색 범위 (크롭과 원본 공통)
+        _crop_note = (mo.callout(mo.md(f'크롭 직사각형 일부가 이미지 밖이라 {_n_out} 개 점이 NaN (빈칸) 이다. '
+                                       '선분을 안쪽으로 옮기거나 크롭 폭을 줄이세요.'), kind='warn') if _n_out else None)
+
+        # 그림 한 장 (snap 도 이 한 장). 왼쪽 열 = profile 위, 크롭 아래 (가로축 s (nm) 공유) / 오른쪽 열 = 이미지 + 선분, topography + 크롭 영역
+        # 크롭 칸 높이는 크롭의 세로/가로 비 (w / L) 에 맞춰 빈칸이 생기지 않게 한다
+        # (왼쪽 열 폭 ≈ 5.4 in, 쓸 수 있는 높이 ≈ 5.6 in 로 어림. 크롭이 아주 굵으면 위쪽 한도에서 자른다)
+        _fig = plt.figure(figsize=(10, 6.6), constrained_layout=True)
+        _gs = _fig.add_gridspec(1, 2, width_ratios=[1.6, 1])
+        _crop_h_in = 5.4*crop_w_nm.value/max(_s_nm[-1], 1e-9)
+        _r = float(np.clip(_crop_h_in/max(5.6 - _crop_h_in, 0.5), 0.03, 1.5))
+        _gl = _gs[0, 0].subgridspec(2, 1, height_ratios=[1, _r])
+        _gr = _gs[0, 1].subgridspec(2, 1)
+        _ax0 = _fig.add_subplot(_gl[0])
+        _ax2 = _fig.add_subplot(_gl[1], sharex=_ax0)
+        _ax1 = _fig.add_subplot(_gr[0])
+        _ax3 = _fig.add_subplot(_gr[1])
+
         _ax0.plot(_s_nm, _prof, 'k-', lw=1)
         if _sfit is not None:                                         # fit 곡선 (빨간 점선) + DW 중심 s0
-            _ax0.plot(_s_nm, _sfit['fit'], 'r--', lw=1.2, label=rf'soliton fit, $\xi$ = {_sfit["xi"]:.3f} nm')
+            # 범례에도 공칭 / 격자 보정 두 값을 같이 적는다 (그림 축은 토글 기준이라 헷갈리지 않게)
+            _xa, _xb = _nl(_sfit['xi'])
+            _ax0.plot(_s_nm, _sfit['fit'], 'r--', lw=1.2,
+                      label=rf'soliton fit, $\xi$ = {_xa} nm (nominal) / {_xb} nm (lattice)')
             _ax0.axvline(_sfit['s0'], color='r', ls=':', lw=0.8)
             # 고른 정의의 폭 w 를 s0 ± w/2 띠로 칠한다
             _wsel = _sfit['widths'][width_def.value]
             _wlab = {'pi_xi': r'$\pi\xi$', 'fwhm': 'FWHM', '10_90': '10–90 %'}[width_def.value]
+            _wa, _wb = _nl(_wsel)
             _ax0.axvspan(_sfit['s0'] - _wsel/2, _sfit['s0'] + _wsel/2, color='r', alpha=0.15, lw=0,
-                         label=f'width ({_wlab}) = {_wsel:.3f} nm')
+                         label=f'width ({_wlab}) = {_wa} nm (nominal) / {_wb} nm (lattice)')
             _ax0.legend(frameon=False, fontsize=7)
-        _ax0.set_xlabel('distance from p1 (nm)')
+        _ax0.set_xlim(0, _s_nm[-1])                                  # 폭 띠가 선분보다 길어도 축은 선분 범위 (크롭도 sharex 로 같이)
+        _ax0.set_xlabel(f'distance from p1 (nm, {"lattice-corrected" if lat_corr_switch.value else "nominal"} scale)')
         _ax0.set_ylabel(_vlabel)
         _ax0.set_title(f'{T[_it]}K, {_name} line profile' + (f' (avg. w = {avg_w_nm.value:g} nm)' if _band is not None else ''))
 
@@ -614,6 +734,50 @@ def _(
         _ax1.set_title(f'{T[_it]}K, {_name}  ({_nm_per_px:.3f} nm/px)')
         _ax1.set_xlabel('x (px)')
         _ax1.set_ylabel('y (px)')
+
+        # 왼쪽 아래: 크롭. 가로 = p1 에서 선분 방향 거리 s (nm), 세로 = 선분에서 법선 방향 거리 t (nm), 위쪽이 +t.
+        # aspect='equal' (nm 비율 그대로) + adjustable='datalim': 축 상자 폭은 그대로 두고 (= 위 profile 과 x 정렬 유지)
+        # 등축척은 y 범위를 늘려서 맞춘다. 칸이 낮아 크롭이 잘리는 경우는 아래 (그림 다 그린 뒤) 에서 처리
+        _ax2.imshow(_crop, cmap='gray', origin='lower', aspect='equal', vmin=_zlim[0], vmax=_zlim[1],
+                    extent=(0, _s_nm[-1], _tc[0]*_f_n, _tc[-1]*_f_n))
+        _ax2.set_adjustable('datalim')
+        _ax2.axhline(0, color='w', ls='--', lw=0.6)                   # 선분 위치 (t = 0)
+        if _sfit is not None:                                         # profile 의 DW 중심 s0 와 폭 띠 경계를 크롭에도 표시
+            _ax2.axvline(_sfit['s0'], color='r', ls=':', lw=0.9)
+            for _e in (_sfit['s0'] - _wsel/2, _sfit['s0'] + _wsel/2):
+                _ax2.axvline(_e, color='r', ls='-', lw=0.6, alpha=0.7)
+        _ax2.set_xlabel(f's (nm, {"lattice-corrected" if lat_corr_switch.value else "nominal"} scale)')
+        _ax2.set_ylabel('t (nm)')
+        _ax2.set_title(f'topography crop {_s_nm[-1]:.2f} nm × {crop_w_nm.value:g} nm', fontsize=9)
+
+        # 오른쪽 아래: topography 원본 + 크롭 직사각형 (크롭과 같은 색 범위라 colorbar 하나로 둘 다 읽는다)
+        _imt = _ax3.imshow(_topo, cmap='gray', vmin=_zlim[0], vmax=_zlim[1])
+        _fig.colorbar(_imt, ax=_ax3, label=_zlabel + ' (shared with crop)')
+        _ax3.plot(_corners[:, 0], _corners[:, 1], 'y-', lw=1.2)
+        _ax3.plot([_xy1a[0], _xy2a[0]], [_xy1a[1], _xy2a[1]], 'w--', lw=0.8)
+        _ax3.plot(*_xy1a, 'wo', ms=5, mec='k')
+        _ax3.plot(*_xy2a, 'wx', ms=7, mew=2)
+        _ax3.set_title(f'{T[_it]}K topography, crop region', fontsize=9)
+        _ax3.set_xlabel('x (px)')
+        _ax3.set_ylabel('y (px)')
+
+        # 위의 칸 높이 비 _r 은 어림이라, 한 번 그려서 실제 축 크기를 잰 뒤 등축척에 필요한 높이로 다시 맞춘다
+        _t_lo, _t_hi = _tc[0]*_f_n, _tc[-1]*_f_n
+        _fig.canvas.draw()                                            # constrained layout 을 실제로 적용
+        _e0, _e2 = _ax0.get_window_extent(), _ax2.get_window_extent()
+        _need = _e2.width*(_t_hi - _t_lo)/max(_s_nm[-1], 1e-9)       # 등축척일 때 크롭 축 높이 (px)
+        _tot = _e0.height + _e2.height
+        _gl.set_height_ratios([1, float(np.clip(_need/max(_tot - _need, 1e-9), 0.03, 1.5)) if _need < _tot else 1.5])
+        _fig.canvas.draw()
+        # 그래도 크롭이 선분에 비해 굵으면 (w/L 큼) 등축척으로는 칸에 다 안 들어가 위아래가 잘린다.
+        # 그때는 x 정렬을 지키고 세로 (t) 축만 압축해서 크롭 전체를 보이고, 제목에 압축 배율을 적는다
+        _yl = _ax2.get_ylim()
+        if _yl[0] > _t_lo + 1e-9 or _yl[1] < _t_hi - 1e-9:
+            _ax2.set_aspect('auto')
+            _ax2.set_ylim(_t_lo, _t_hi)
+            _sq = (_yl[1] - _yl[0])/(_t_hi - _t_lo)                   # 세로 nm 당 길이 / 가로 nm 당 길이
+            _ax2.set_title(_ax2.get_title() + f'  (t axis compressed ×{_sq:.2f})', fontsize=9)
+
         # snap 을 누른 실행에서만 저장 (run_button 값은 누른 직후 한 번만 True)
         _saved = None
         if snap_btn.value:
@@ -622,114 +786,85 @@ def _(
                 'T_K': int(T[_it]), 'dataset_fns': str(df['fns'].iloc[_it]), 'df_row': int(_it),
                 'image': _name, 'mode': mode_select.value,
                 'p1_xy_px': [float(_xy1[0]), float(_xy1[1])], 'p2_xy_px': [float(_xy2[0]), float(_xy2[1])],
-                'length_nm': float(_len_px*_nm_per_px), 'nm_per_px': float(_nm_per_px), 'image_shape_HW': [int(_H), int(_W)],
+                'length_nm': float(_len_px*_f_u), 'length_nm_nominal': float(_len_px*_nm_per_px), 'length_nm_lattice': float(_len_px*_fu_lat), 'nm_per_px': float(_nm_per_px), 'image_shape_HW': [int(_H), int(_W)],
                 'l_nm': float(l_nm.value) if mode_select.value == 'kdir' else None,
                 'dir_case': ('a_i' if dir_switch.value else 'b_i') if mode_select.value == 'kdir' else None,
-                'crop_w_nm': float(crop_w_nm.value),
+                # 거리 축척: 격자 보정 여부, 실제로 쓴 선분/법선 방향 nm/px, 실제 공간 u–n 각도. length_nm, s, ξ, 폭은 이 축척 기준
+                'lattice_corrected': bool(lat_corr_switch.value),
+                'nm_per_px_line': _f_u, 'nm_per_px_normal': _f_n, 'un_angle_deg': _un_ang,
+                'crop_w_nm': float(crop_w_nm.value), 'crop_n_nan': _n_out,
                 'is_average': bool(is_average.value),
                 'avg_w_nm': float(avg_w_nm.value) if is_average.value else None,
                 'soliton_fit': bool(soliton_fit.value),
                 **({'xi_nm': float(_sfit['xi']), 'xi_err_nm': float(_sfit['xi_err']), 's0_nm': float(_sfit['s0']),
                     'sgn': int(_sfit['sgn']), 'rms': float(_sfit['rms']),
-                    'width_def': width_def.value, 'width_nm': float(_sfit['widths'][width_def.value])}
+                    'width_def': width_def.value, 'width_nm': float(_sfit['widths'][width_def.value]),
+                    # 위의 xi_nm, s0_nm, width_nm 은 그림 축 (lattice_corrected) 기준. _nominal / _lattice 는 두 축척 각각의 값
+                    'xi_nm_nominal': float(_sfit['xi']*_to_nom), 'xi_nm_lattice': float(_sfit['xi']*_to_lat),
+                    'xi_err_nm_nominal': float(_sfit['xi_err']*_to_nom), 'xi_err_nm_lattice': float(_sfit['xi_err']*_to_lat),
+                    'width_nm_nominal': float(_sfit['widths'][width_def.value]*_to_nom),
+                    'width_nm_lattice': float(_sfit['widths'][width_def.value]*_to_lat)}
                    if _sfit is not None else {}),
             }
             _saved = mo.md(f'저장됨: `{save_fig(_fig, "line_profile", _params)}` (+ 같은 이름의 .json 에 설정값)')
         _out = mo.vstack([
             mo.hstack([
                 mo.md(f'p1 = (x {_xy1[0]:.0f}, y {_xy1[1]:.0f}), p2 = (x {_xy2[0]:.0f}, y {_xy2[1]:.0f}), '
-                      f'길이 {_len_px*_nm_per_px:.2f} nm'),
+                      f'길이 {_len_px*_nm_per_px:.2f} nm (공칭) / '
+                      + (f'{_len_px*_fu_lat:.2f} nm (격자 보정)' if np.isfinite(_fu_lat) else '— (격자 보정)')),
                 mo.hstack([is_average, avg_w_nm] if is_average.value else [is_average], gap=1),
                 mo.hstack([soliton_fit, width_def] if soliton_fit.value else [soliton_fit], gap=1),
+                crop_w_nm,
                 snap_btn,
             ], justify='space-between'),
             _note,
+            _scale_note,
             _avg_note,
             _fit_note,
+            _crop_note,
             _saved,
             _fig,
         ])
     _out
-    return (line_xy,)
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    # 선분 주위 직사각형 크롭 (topography)
-
-    위에서 정한 선분 p1 → p2 를 긴 변으로, 폭 w 를 짧은 변으로 하는 직사각형으로 topography 를 잘라 보여 준다.
-    선분이 기울어 있으면 직사각형도 기울어 있으므로, 그 영역을 선분 방향이 가로가 되도록 돌려서 다시 sampling 한다.
-    """)
     return
 
 
-@app.cell(hide_code=True)
+@app.cell
 def _(mo):
-    # 직사각형 폭 w (nm). 선분을 중심으로 양쪽에 w/2 씩
-    crop_w_nm = mo.ui.number(start=0.1, step=0.1, value=5, label='폭 w (nm)')
-    crop_w_nm
-    return (crop_w_nm,)
+    # 장난감 모델 조절: soliton 사이 간격 l^{2π} (nm), soliton 폭 ξ (nm)
+    toy_l2pi = mo.ui.slider(0.5, 30, step=0.1, value=10, label=r'$l^{2\pi}$ (nm)', show_value=True)
+    toy_xi = mo.ui.slider(0.05, 5, step=0.05, value=1.3, label=r'$\xi$ (nm)', show_value=True)
+    mo.hstack([toy_l2pi, toy_xi], justify='start', gap=2)
+    return toy_l2pi, toy_xi
 
 
-@app.cell(hide_code=True)
-def _(T, crop_w_nm, df, get_image, line_xy, mo, np, plt, t_select):
-    # 선분 p1 -> p2 를 긴 변, 폭 w 를 짧은 변으로 하는 (기울어진) 직사각형으로 topography 를 크롭
-    # 방법: 선분 방향 단위벡터 u, 법선 n 을 잡고, 직사각형 안의 점 r = p1 + s·u + t·n (s ∈ [0, L], t ∈ [-w/2, w/2]) 을
-    #       1 px 간격으로 sampling (scipy.ndimage.map_coordinates, 1차 보간). 결과 배열은 가로 = s (선분 방향), 세로 = t
-    from scipy.ndimage import map_coordinates
+@app.cell
+def _(np, plt, sol, toy_l2pi, toy_xi):
+    # 같은 부호 soliton 3 개가 간격 l^{2π} 로 이어진 φ(s). 중심 s_j = 0, l, 2l (j = 0, 1, 2), 각각 2π/3 씩 올라 합계 2π
+    # 단일 kink (imagingPhase/soliton.py 의 soliton_phi) 를 그냥 더한 것. ξ ≪ l 이면 다중 kink 해와 거의 같고, ξ ~ l 이면 근사
+    _l, _xi = toy_l2pi.value, toy_xi.value
+    _centers = np.arange(3)*_l
+    _s = np.linspace(-_l, 3*_l, 2000)
+    _phi = sum(sol.soliton_phi(_s, 0.0, _c, _xi) for _c in _centers)
+    # dφ/ds = Σ (2/3ξ) sech((s − s_j)/ξ)  (해석식)
+    _dphi = sum(2/(3*_xi)/np.cosh(np.clip((_s - _c)/_xi, -50, 50)) for _c in _centers)
 
-    if line_xy is None:
-        _out = mo.callout(mo.md('위에서 선분이 정해지지 않아 (에러 상태) 크롭할 수 없다.'), kind='warn')
-    else:
-        _it = t_select.value
-        _topo, _, _zlabel, _ = get_image(_it, 'topo')                # 크롭은 항상 topography (pm)
-        _nm_per_px = df['nano'].iloc[_it]/df['sz'].iloc[_it]
-        _p1, _p2 = np.array(line_xy[0]), np.array(line_xy[1])        # (x, y) pixel
-        _L = np.linalg.norm(_p2 - _p1)                               # 선분 길이 (px)
-        _u = (_p2 - _p1)/_L                                          # 선분 방향 (x, y)
-        _nv = np.array([-_u[1], _u[0]])                              # 법선 (x, y): u 를 pixel 좌표에서 +90° 돌린 것
-        _w_px = crop_w_nm.value/_nm_per_px
-
-        _s = np.linspace(0, _L, int(np.ceil(_L)) + 1)                # 선분 방향 sampling (px)
-        _m = max(int(np.ceil(_w_px/2)), 1)
-        _t = np.arange(-_m, _m + 1)*(_w_px/2/_m)                     # 폭 방향 sampling (px). 대칭이라 t = 0 (선분 위) 줄이 꼭 있다
-        _S, _Tt = np.meshgrid(_s, _t)                                # (len(t), len(s))
-        _X = _p1[0] + _S*_u[0] + _Tt*_nv[0]
-        _Y = _p1[1] + _S*_u[1] + _Tt*_nv[1]
-        # 이미지 밖은 NaN (map_coordinates 는 (행, 열) = (y, x) 순서)
-        _crop = map_coordinates(_topo, [_Y, _X], order=1, mode='constant', cval=np.nan)
-        _n_out = int(np.isnan(_crop).sum())
-
-        # 직사각형 꼭짓점 (원본 이미지에 표시용)
-        _corners = np.array([_p1 - _nv*_w_px/2, _p2 - _nv*_w_px/2, _p2 + _nv*_w_px/2, _p1 + _nv*_w_px/2, _p1 - _nv*_w_px/2])
-
-        _fig, (_ax0, _ax1) = plt.subplots(1, 2, figsize=(10, 3.8), constrained_layout=True,
-                                          gridspec_kw=dict(width_ratios=[1, 1.6]))
-        _ax0.imshow(_topo, cmap='gray', vmin=np.percentile(_topo, 1), vmax=np.percentile(_topo, 99))  # 튀는 점 때문에 어두워지지 않게 1–99 % 로 색 범위
-        _ax0.plot(_corners[:, 0], _corners[:, 1], 'y-', lw=1.2)
-        _ax0.plot([_p1[0], _p2[0]], [_p1[1], _p2[1]], 'w--', lw=0.8)
-        _ax0.plot(*_p1, 'wo', ms=5, mec='k')
-        _ax0.plot(*_p2, 'wx', ms=7, mew=2)
-        _ax0.set_title(f'{T[_it]}K topography, crop region')
-        _ax0.set_xlabel('x (px)')
-        _ax0.set_ylabel('y (px)')
-
-        # 가로 = p1 에서 선분 방향 거리 s (nm), 세로 = 선분에서 법선 방향 거리 t (nm). 위쪽이 +t
-        _im = _ax1.imshow(_crop, cmap='gray', origin='lower', aspect='equal',
-                          extent=(_s[0]*_nm_per_px, _s[-1]*_nm_per_px, _t[0]*_nm_per_px, _t[-1]*_nm_per_px))
-        _fig.colorbar(_im, ax=_ax1, label=_zlabel, shrink=0.8)
-        _ax1.axhline(0, color='w', ls='--', lw=0.6)
-        _ax1.set_xlabel('distance along line from p1, s (nm)')
-        _ax1.set_ylabel('t (nm)')
-        _ax1.set_title(f'crop {_s[-1]*_nm_per_px:.2f} nm × {crop_w_nm.value:g} nm (line direction = horizontal)')
-
-        _msgs = [mo.md(f'크롭 배열 {_crop.shape[0]} × {_crop.shape[1]} (폭 × 길이 방향, 1 px 간격 sampling)')]
-        if _n_out:
-            _msgs.append(mo.callout(mo.md(f'직사각형 일부가 이미지 밖이라 {_n_out} 개 점이 NaN (빈칸) 이다. '
-                                          '선분을 안쪽으로 옮기거나 폭을 줄이세요.'), kind='warn'))
-        _out = mo.vstack([*_msgs, _fig])
-    _out
+    _fig, (_a0, _a1) = plt.subplots(2, 1, figsize=(6, 4.5), sharex=True, constrained_layout=True)
+    _a0.plot(_s, _phi, 'k-', lw=1.2)
+    for _k in range(4):                                            # 계단 단계 0, 2π/3, 4π/3, 2π
+        _a0.axhline(_k*sol.STEP, color='0.7', lw=0.6, ls=':')
+    for _c in _centers:                                            # soliton 중심과 πξ 폭 (s_j ± πξ/2)
+        for _a in (_a0, _a1):
+            _a.axvline(_c, color='r', lw=0.6, ls='--')
+        _a0.axvspan(_c - np.pi*_xi/2, _c + np.pi*_xi/2, color='r', alpha=0.1, lw=0)
+    _a0.set_yticks(np.arange(4)*sol.STEP, ['0', r'$2\pi/3$', r'$4\pi/3$', r'$2\pi$'])
+    _a0.set_ylabel(r'$\phi$ (rad)')
+    _a0.set_title(rf'3 solitons, $l^{{2\pi}}$ = {_l:g} nm, $\xi$ = {_xi:g} nm, '
+                  rf'$\xi / l^{{2\pi}}$ = {_xi/_l:.3f}', fontsize=9)
+    _a1.plot(_s, _dphi, 'k-', lw=1.2)
+    _a1.set_ylabel(r'$d\phi/ds$ (rad/nm)')
+    _a1.set_xlabel('s (nm)')
+    _fig
     return
 
 

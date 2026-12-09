@@ -1,0 +1,52 @@
+{
+  "T_K": 78,
+  "dataset_fns": "2HTaSe2_bad_78K097",
+  "df_row": 0,
+  "image": "φ3",
+  "mode": "kdir",
+  "p1_xy_px": [
+    1805.0,
+    1806.0
+  ],
+  "p2_xy_px": [
+    1438.0302821961427,
+    1928.5540378326089
+  ],
+  "length_nm": 30.000000000000007,
+  "length_nm_nominal": 30.226022947469325,
+  "length_nm_lattice": 30.000000000000007,
+  "nm_per_px": 0.078125,
+  "image_shape_HW": [
+    2048,
+    2048
+  ],
+  "l_nm": 30.0,
+  "dir_case": "a_i",
+  "lattice_corrected": true,
+  "nm_per_px_line": 0.07754079999453686,
+  "nm_per_px_normal": 0.08145021076418595,
+  "un_angle_deg": 90.18244351902229,
+  "crop_w_nm": 5.0,
+  "crop_n_nan": 0,
+  "is_average": false,
+  "avg_w_nm": null,
+  "soliton_fit": true,
+  "xi_nm": 0.24564777547263342,
+  "xi_err_nm": 0.07231903569475769,
+  "s0_nm": 16.263475285504168,
+  "sgn": -1,
+  "rms": 0.44636336863786674,
+  "width_def": "pi_xi",
+  "width_nm": 0.7717252467955001,
+  "xi_nm_nominal": 0.24749850994768696,
+  "xi_nm_lattice": 0.24564777547263342,
+  "xi_err_nm_nominal": 0.07286389441495329,
+  "xi_err_nm_lattice": 0.07231903569475769,
+  "width_nm_nominal": 0.7775395006260737,
+  "width_nm_lattice": 0.7717252467955001,
+  "git_commit": "85d0ec1",
+  "git_dirty": true,
+  "notebook_git_status": "M",
+  "saved_at": "2026-12-09 17:18:58",
+  "figure": "assets\\I03\\line_profile\\2026-12-09_17-18-56\\I03_line_profile_whole_2026-12-09_17-18-56.svg"
+}
