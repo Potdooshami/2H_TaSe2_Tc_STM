@@ -831,39 +831,96 @@ def _(
 
 @app.cell
 def _(mo):
-    # 장난감 모델 조절: soliton 사이 간격 l^{2π} (nm), soliton 폭 ξ (nm)
-    toy_l2pi = mo.ui.slider(0.5, 30, step=0.1, value=10, label=r'$l^{2\pi}$ (nm)', show_value=True)
-    toy_xi = mo.ui.slider(0.05, 5, step=0.05, value=1.3, label=r'$\xi$ (nm)', show_value=True)
-    mo.hstack([toy_l2pi, toy_xi], justify='start', gap=2)
-    return toy_l2pi, toy_xi
+    # 장난감 모델 조절: 시스템 크기 L (nm), 위상이 2π 감기는 길이 l^{2π} (nm), soliton 폭 ξ (nm)
+    # DW (soliton) 간격 d = l^{2π}/3 (DW 하나가 φ 를 2π/3 올림. cdw_stats.l2pi_from_phase 의 l^{2π} 와 같은 정의)
+    toy_L = mo.ui.number(start=0.1, stop=5000, value=40, label=r'$L$ (nm)')
+    toy_l2pi = mo.ui.number(start=0.1, stop=5000, value=30, label=r'$l^{2\pi}$ (nm)')
+    toy_xi = mo.ui.number(start=0.01, stop=500, value=1.3, label=r'$\xi$ (nm)')
+    mo.hstack([toy_L, toy_l2pi, toy_xi], justify='start', gap=2)
+    return toy_L, toy_l2pi, toy_xi
 
 
 @app.cell
-def _(np, plt, sol, toy_l2pi, toy_xi):
-    # 같은 부호 soliton 3 개가 간격 l^{2π} 로 이어진 φ(s). 중심 s_j = 0, l, 2l (j = 0, 1, 2), 각각 2π/3 씩 올라 합계 2π
-    # 단일 kink (imagingPhase/soliton.py 의 soliton_phi) 를 그냥 더한 것. ξ ≪ l 이면 다중 kink 해와 거의 같고, ξ ~ l 이면 근사
-    _l, _xi = toy_l2pi.value, toy_xi.value
-    _centers = np.arange(3)*_l
-    _s = np.linspace(-_l, 3*_l, 2000)
-    _phi = sum(sol.soliton_phi(_s, 0.0, _c, _xi) for _c in _centers)
-    # dφ/ds = Σ (2/3ξ) sech((s − s_j)/ξ)  (해석식)
-    _dphi = sum(2/(3*_xi)/np.cosh(np.clip((_s - _c)/_xi, -50, 50)) for _c in _centers)
+def _(mo, np, plt, sol, toy_L, toy_l2pi, toy_xi):
+    # 길이 L 인 창 [0, L) 로 본 무한 soliton 격자. 같은 부호 soliton 이 간격 d = l^{2π}/3 로 늘어서고 중심 c_j = d/2 + j·d
+    # 창 안의 soliton 개수 N (c_j < L 인 것) 은 L 과 l^{2π} 로 자동으로 정해진다. 창 밖 soliton 의 꼬리도 더하므로 가장자리 왜곡이 없다
+    # 단일 kink (imagingPhase/soliton.py 의 soliton_phi) 를 그냥 더한 것. ξ ≪ d 이면 다중 kink 해와 거의 같고, ξ ~ d 이면 근사
+    _L, _l, _xi = toy_L.value, toy_l2pi.value, toy_xi.value
+    mo.stop(None in (_L, _l, _xi), mo.callout(mo.md('L, l^{2π}, ξ 를 모두 입력할 것'), kind='warn'))   # 입력칸을 비우면 None
+    _d = _l/3
+    # 계산량 제한: 점 수 × 더하는 kink 수 (≈ 30ξ/d) 가 커지지 않게. ξ/d > 20 이면 φ 는 사실상 직선 (R ≈ 0), L/d > 20000 이면 soliton 이 너무 많다
+    mo.stop(_xi/_d > 20 or _L/_d > 20000,
+            mo.callout(mo.md(f'**계산 생략**: ξ/d = {_xi/_d:.3g} (한계 20), L/d = {_L/_d:.3g} (한계 20000). '
+                             f'd = l^{{2π}}/3 = {_d:.3g} nm. ξ 를 줄이거나 l^{{2π}} 를 늘리거나 L 을 줄일 것'), kind='warn'))
+    _centers = np.arange(_d/2, _L, _d)                             # 창 안의 soliton 중심
+    _N = len(_centers)
+    _nb = int(np.ceil(15*_xi/_d)) + 1                              # |s − c| > 15ξ 인 kink 는 0 또는 2π/3 로 끝난 것으로 취급
 
-    _fig, (_a0, _a1) = plt.subplots(2, 1, figsize=(6, 4.5), sharex=True, constrained_layout=True)
+    def _phi_dphi(s):
+        """φ(s), dφ/ds. s 바로 왼쪽 중심 c_m 의 번호 m 과 거리 r 로 나눠 가까운 kink (±_nb 개) 만 더한다. φ(0) ≈ 0"""
+        _m = np.floor((s - _d/2)/_d)
+        _r = (s - (_d/2 + _m*_d))[None, :] + _d*np.arange(-_nb, _nb + 1)[:, None]
+        _phi = _m*sol.STEP + sol.soliton_phi(_r, 0.0, 0.0, _xi).sum(axis=0) - _nb*sol.STEP
+        _dphi = (2/(3*_xi)/np.cosh(np.clip(_r/_xi, -50, 50))).sum(axis=0)   # dφ/ds = Σ (2/3ξ) sech((s − c_j)/ξ)
+        return _phi, _dphi
+
+    _s = np.linspace(0, _L, int(np.clip(20*_L/_xi, 2000, 50000)))
+    _phi, _dphi = _phi_dphi(_s)
+
+    # phase histogram: 창 [0, L) 를 균일하게 샘플한 φ 를 commensurate 값 (0, 2π/3, 4π/3) 기준으로 접은 분포, φ mod 2π/3 ∈ [−π/3, π/3)
+    # mod 2π 로 접으면 N 이 3 의 배수가 아닐 때 φ 가 덜 감긴 구간이 덜 채워져 (예: N = 8 이면 0–4π/3 은 3 번, 4π/3–2π 는 2 번)
+    # 계단 모양이 생긴다. lock-in (R) 은 3φ 만 보므로 세 commensurate 값이 같고, mod 2π/3 로 접어야 R 과 같은 것을 본다
+    # 0 = commensurate (평탄 구간), ±π/3 = DW 중심. L 이 d 의 정수배가 아니면 DW 일부만 들어가 R 이 흔들린다 (실제 STM 시야와 같은 효과)
+    # 균일 분포 3/2π 는 완전 incommensurate (φ 직선) 극한
+    _phi_h = np.mod(_phi_dphi(np.linspace(0, _L, 100000, endpoint=False))[0] + sol.STEP/2, sol.STEP) - sol.STEP/2
+    _R = np.abs(np.exp(3j*_phi_h).mean())                         # lock-in degree (cdw_stats.circular_R 와 같은 정의)
+
+    _fig = plt.figure(figsize=(8, 4.5), constrained_layout=True)
+    _gs = _fig.add_gridspec(2, 2, width_ratios=[3, 1])
+    _a0 = _fig.add_subplot(_gs[0, 0])
+    _a1 = _fig.add_subplot(_gs[1, 0], sharex=_a0)
+    _a2 = _fig.add_subplot(_gs[0, 1])
+    _a0.tick_params(labelbottom=False)
     _a0.plot(_s, _phi, 'k-', lw=1.2)
-    for _k in range(4):                                            # 계단 단계 0, 2π/3, 4π/3, 2π
+    _kmax = int(np.ceil(_phi.max()/sol.STEP - 1e-9))
+    # 눈금 간격: 9 개를 넘지 않는 가장 작은 '좋은' 값. 3 이상이면 3 의 배수라 2π 의 정수배로 표시
+    _kstep = next(_q for _q in (1, 3, 6, 15, 30, 60, 150, 300, 600, 1500, 3000) if (_kmax + 1)/_q <= 9)
+    _ks = np.arange(0, _kmax + 1, _kstep)
+    for _k in _ks:                                                 # 계단 단계 k·2π/3
         _a0.axhline(_k*sol.STEP, color='0.7', lw=0.6, ls=':')
-    for _c in _centers:                                            # soliton 중심과 πξ 폭 (s_j ± πξ/2)
-        for _a in (_a0, _a1):
-            _a.axvline(_c, color='r', lw=0.6, ls='--')
-        _a0.axvspan(_c - np.pi*_xi/2, _c + np.pi*_xi/2, color='r', alpha=0.1, lw=0)
-    _a0.set_yticks(np.arange(4)*sol.STEP, ['0', r'$2\pi/3$', r'$4\pi/3$', r'$2\pi$'])
+    _a0.set_yticks(_ks*sol.STEP, ['0' if _k == 0 else
+                                  (rf'${_k}\cdot 2\pi/3$' if _kstep == 1 else rf'${_k//3}\cdot 2\pi$') for _k in _ks])
+    if _N <= 60:                                                   # 너무 많으면 표시 생략
+        for _c in _centers:                                        # soliton 중심과 πξ 폭 (c_j ± πξ/2)
+            for _a in (_a0, _a1):
+                _a.axvline(_c, color='r', lw=0.6, ls='--')
+            _a0.axvspan(_c - np.pi*_xi/2, _c + np.pi*_xi/2, color='r', alpha=0.1, lw=0)
+    _a0.set_xlim(0, _L)
     _a0.set_ylabel(r'$\phi$ (rad)')
-    _a0.set_title(rf'3 solitons, $l^{{2\pi}}$ = {_l:g} nm, $\xi$ = {_xi:g} nm, '
-                  rf'$\xi / l^{{2\pi}}$ = {_xi/_l:.3f}', fontsize=9)
+    _a0.set_title(rf'$L$ = {_L:g} nm, $l^{{2\pi}}$ = {_l:g} nm (DW spacing $d = l^{{2\pi}}/3$ = {_d:.3g} nm), '
+                  rf'$\xi$ = {_xi:g} nm' '\n'
+                  rf'$N$ = {_N} solitons in $L$, $\xi / d$ = {_xi/_d:.3f}', fontsize=9)
     _a1.plot(_s, _dphi, 'k-', lw=1.2)
+    _a1.set_ylim(bottom=0)                                         # 아래는 0 고정 (ξ ~ d 일 때 출렁임이 과장돼 보이지 않게)
     _a1.set_ylabel(r'$d\phi/ds$ (rad/nm)')
     _a1.set_xlabel('s (nm)')
+
+    _hd, _, _ = _a2.hist(_phi_h, bins=60, range=(-sol.STEP/2, sol.STEP/2), density=True, orientation='horizontal',
+             color='0.4', edgecolor='none')
+    _a2.axvline(3/(2*np.pi), color='b', lw=0.8, ls='--', label=r'uniform $3/2\pi$')
+    _a2.axhline(0, color='0.7', lw=0.6, ls=':')
+    _a2.set_ylim(-sol.STEP/2, sol.STEP/2)
+    _a2.set_yticks([-sol.STEP/2, 0, sol.STEP/2], [r'$-\pi/3$', '0 (C)', r'$\pi/3$'])
+    _a2.yaxis.tick_right()
+    _a2.set_xscale('log')                                          # 평탄 구간 피크와 벽 구간 바닥을 같이 보이게
+    # 가로 범위는 최소 균일값의 1/3–3 배. 자동 범위면 거의 균일 (몇 % 차이) 한 분포도 크게 출렁여 보인다
+    _u = 3/(2*np.pi)
+    _hpos = _hd[_hd > 0]
+    _a2.set_xlim(min(_hpos.min() if _hpos.size else _u, _u/3)*0.8, max(_hd.max(), 3*_u)*1.25)
+    _a2.xaxis.set_minor_formatter(plt.NullFormatter())             # 범위가 좁을 때 minor 눈금 글자 겹침 방지
+    _a2.set_xlabel('density (1/rad)')
+    _a2.set_title('phase histogram ($\\phi$ mod $2\\pi/3$)\n' rf'$R = |\langle e^{{3i\phi}}\rangle|$ = {_R:.3f}', fontsize=9)
+    _a2.legend(fontsize=7, loc='lower right')
     _fig
     return
 
