@@ -894,7 +894,7 @@ def _(mo, np, plt, sol, toy_L, toy_l2pi, toy_xi):
         for _c in _centers:                                        # soliton 중심과 πξ 폭 (c_j ± πξ/2)
             for _a in (_a0, _a1):
                 _a.axvline(_c, color='r', lw=0.6, ls='--')
-            _a0.axvspan(_c - np.pi*_xi/2, _c + np.pi*_xi/2, color='r', alpha=0.1, lw=0)
+                _a.axvspan(_c - np.pi*_xi/2, _c + np.pi*_xi/2, color='r', alpha=0.1, lw=0)
     _a0.set_xlim(0, _L)
     _a0.set_ylabel(r'$\phi$ (rad)')
     _a0.set_title(rf'$L$ = {_L:g} nm, $l^{{2\pi}}$ = {_l:g} nm (DW spacing $d = l^{{2\pi}}/3$ = {_d:.3g} nm), '
@@ -923,6 +923,71 @@ def _(mo, np, plt, sol, toy_L, toy_l2pi, toy_xi):
     _a2.legend(fontsize=7, loc='lower right')
     _fig
     return
+
+
+@app.cell
+def _():
+    return
+
+
+@app.cell
+def _(TC_LINES, T_COLORS, mo, np, pd, plt):
+    # DW 폭 vs 온도: snap json (assets/I03/line_profile/<시각>/*.json) 에 저장된 soliton fit 결과를 모은다
+    # 폭 = πξ (모든 snap 의 width_def 가 pi_xi). ξ 는 격자 보정값 (xi_nm_lattice), 없는 옛 snap 은 공칭값 (네모 표시)
+    # 같은 선분 (T, p1, p2, 길이 같음) 을 두 번 snap 한 것은 하나만. rms > DWT_RMS_MAX 인 fit 은 회색 × 로 그리고 평균에서 뺀다
+    import json as _json
+    DWT_RMS_MAX = 0.3                                              # rad. fit 잔차 RMS 가 이보다 크면 fit 실패로 본다
+
+    _rows, _seen = [], set()
+    for _f in sorted((mo.notebook_dir()/'assets'/'I03'/'line_profile').glob('*/*.json')):
+        _d = _json.loads(_f.read_text(encoding='utf-8'))
+        if not _d.get('soliton_fit') or _d.get('xi_nm') is None:
+            continue
+        _key = (_d['T_K'], tuple(_d['p1_xy_px']), tuple(_d['p2_xy_px']), round(_d['length_nm'], 6))
+        if _key in _seen:
+            continue
+        _seen.add(_key)
+        _lat = _d.get('xi_nm_lattice') is not None
+        _xi = _d['xi_nm_lattice'] if _lat else _d['xi_nm']
+        _xe = _d['xi_err_nm_lattice'] if _lat else _d['xi_err_nm']
+        _rows.append({'snap': _f.parent.name, 'T (K)': _d['T_K'], 'df_row': _d['df_row'],
+                      'πξ (nm)': np.pi*_xi, 'err (nm)': np.pi*_xe, 'ξ (nm)': _xi,
+                      'rms (rad)': _d['rms'], 'L line (nm)': _d['length_nm'],
+                      'scale': 'lattice' if _lat else 'nominal', 'used': _d['rms'] <= DWT_RMS_MAX})
+    dwt = pd.DataFrame(_rows)
+
+    _g = dwt[dwt['used']].groupby('T (K)')['πξ (nm)']
+    _sum = pd.DataFrame({'n': _g.size(), 'mean πξ (nm)': _g.mean(), 'std (nm)': _g.std(ddof=1)}).reset_index()
+
+    _fig, _ax = plt.subplots(figsize=(6, 4), constrained_layout=True)
+    for _tc in TC_LINES:
+        _ax.axvline(_tc, color='0.7', lw=0.8, ls='--')
+    for _T, _grp in dwt.groupby('T (K)'):                          # 같은 온도 점들은 옆으로 조금씩 벌려 그린다
+        _dx = (np.arange(len(_grp)) - (len(_grp) - 1)/2)*0.6
+        for _x, (_, _r) in zip(_T + _dx, _grp.iterrows()):
+            if not _r['used']:
+                _ax.plot(_x, _r['πξ (nm)'], 'x', color='0.5', ms=6)
+                continue
+            _ax.errorbar(_x, _r['πξ (nm)'], yerr=_r['err (nm)'], fmt='o' if _r['scale'] == 'lattice' else 's',
+                         color=T_COLORS[_r['df_row']], ms=5, mfc='none', capsize=2, lw=0.8)
+    _ax.errorbar(_sum['T (K)'], _sum['mean πξ (nm)'], yerr=_sum['std (nm)'].fillna(0), fmt='D-', color='k',
+                 ms=6, capsize=4, lw=1.2, zorder=5, label='mean ± std')
+    _ax.plot([], [], 'o', color='0.3', mfc='none', label='each snap (lattice-corrected)')
+    _ax.plot([], [], 's', color='0.3', mfc='none', label='each snap (nominal scale only)')
+    _ax.plot([], [], 'x', color='0.5', label=f'excluded (rms > {DWT_RMS_MAX} rad)')
+    _ax.set_xlabel('T (K)')
+    _ax.set_ylabel(r'DW width $\pi\xi$ (nm)')
+    _ax.set_ylim(bottom=0)
+    _ax.set_title(r'DW width from single-soliton fit (width = $\pi\xi$, error bar = $\pi\,\sigma_\xi$ of fit)', fontsize=9)
+    _ax.legend(fontsize=7, loc='upper left')
+
+    mo.vstack([
+        mo.md(f'**DW 폭 vs 온도** — snap {len(dwt)} 개 (중복 제외), 평균에 쓴 것 {int(dwt["used"].sum())} 개'),
+        mo.ui.table(_sum.round(3), selection=None),
+        _fig,
+        mo.accordion({'snap 별 값': mo.ui.table(dwt.round(4), selection=None)}),
+    ])
+    return DWT_RMS_MAX, dwt
 
 
 if __name__ == "__main__":
