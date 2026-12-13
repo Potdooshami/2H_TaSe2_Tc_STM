@@ -4,6 +4,17 @@ __generated_with = "0.26.0"
 app = marimo.App(width="medium")
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    # In TaSe2
+
+    기저 $\mathbf{a}_1 = (1, 0)$, $\mathbf{a}_2 = (-\tfrac12, \tfrac{\sqrt3}{2})$ (|a1| = |a2| = 1, 사이각 120°).
+    격자점 $\mathbf{r} = n\,\mathbf{a}_1 + m\,\mathbf{a}_2$ 중 `xRng`, `yRng` 안에 들어가는 것을 모두 그린다.
+    점을 클릭하면 불이 켜지고, 다시 클릭하면 꺼진다.
+    """)
+
+
 @app.cell
 def _():
     import marimo as mo
@@ -16,26 +27,117 @@ def _():
 
 @app.cell(hide_code=True)
 def _(mo):
-    mo.md(r"""
-    # 삼각 격자 인터랙티브 그리드
+    # UI 묶음 상자: 성격이 가까운 컨트롤을 제목 붙은 상자 하나로 묶음. 제목을 누르면 접고 펼침 (<details>)
+    # (상자를 만드는 셀이 다시 실행되면 펼친 상태로 돌아감)
+    PANEL_STYLE = ("border:1px solid #e5e7eb;border-radius:10px;padding:8px 14px 10px;"
+                   "margin:4px 0;background:#fcfcfd")
+    _SUMMARY_STYLE = "cursor:pointer;font-size:12px;font-weight:600;color:#6b7280;letter-spacing:.02em;user-select:none"
 
-    기저 $\mathbf{a}_1 = (1, 0)$, $\mathbf{a}_2 = (-\tfrac12, \tfrac{\sqrt3}{2})$ (|a1| = |a2| = 1, 사이각 120°).
-    격자점 $\mathbf{r} = n\,\mathbf{a}_1 + m\,\mathbf{a}_2$ 중 `xRng`, `yRng` 안에 들어가는 것을 모두 그린다.
-    점을 클릭하면 불이 켜지고, 다시 클릭하면 꺼진다.
-    """)
+
+    def panel(title, body, open=True):
+        """제목 + 내용을 접을 수 있는 테두리 상자로 묶어 반환."""
+        return mo.Html(
+            f"<details {'open' if open else ''} style='{PANEL_STYLE}'>"
+            f"<summary style='{_SUMMARY_STYLE}'>{title}</summary>"
+            f"<div style='margin-top:6px'>{mo.as_html(body).text}</div></details>"
+        )
+
+    return (panel,)
+
+
+@app.cell(hide_code=True)
+def _(mo, panel):
+    # UI 설계 원칙: 이 노트북의 UI 를 고칠 때 따르는 규칙 (사람, Claude 공통). 기본은 접힌 상태
+    panel("UI 설계 원칙", mo.md(r"""
+    1. **배치 = 의존 순서**. 위의 선택이 아래를 결정하도록 위에서 아래로 놓는다.
+       캔버스 범위 → 렌더링 옵션 → 인듐 흡착 옵션 → 시각화 보조도구 → 그림.
+    2. **묶음 상자**. 성격이 같은 컨트롤은 `panel(제목, 내용)` 상자 하나로 묶고, 상자는 제목을 눌러 접을 수 있게 한다.
+       위젯 안 컨트롤은 위젯 CSS `.lg-panel` 로 같은 모양을 만든다.
+    3. **점진적 공개 (progressive disclosure)**. 세부 핸들은 상위 항목이 켜져 있을 때만 보인다.
+       예: r 슬라이더 ← 점 모양, 기저 두께·a₃ ← 기저, WSC 두께 ← WSC 하나 이상, 반복 ← 해당 WSC, offset/모양 ← 켜기 방식.
+    4. **한 줄 = 한 묶음**. 상위 체크박스와 그 세부 핸들은 같은 줄에 둔다 (비슷한 성질끼리 한 줄).
+       예: 두께 줄 `WSC 두께 · 기저 두께`, `☑ WSC 1×1 · ☐ 반복 · ☑ 기저 a₁ · ☑ a₂ · ☐ a₃` (같은 줄 안에서는 이름을 반복하지 않음). 같은 구조의 줄이 여러 개면 표처럼 열을 맞춤 (숨긴 칸도 자리는 유지). 여러 묶음에 공통인 핸들(WSC 두께)은 따로 한 줄.
+    5. **참/거짓 UI 는 체크박스**. 스위치·알약 토글은 쓰지 않는다. 동작(모두 끄기, 클립보드 복사)만 버튼.
+    6. **크기·두께는 격자상수 단위**. 원자 반지름, 결합·기저·WSC 두께는 xRng, yRng 에 무관하게 격자에 대한 비율이 같다.
+    7. **켜기 방식과 시각화 보조도구는 독립**. 켜기 방식은 In 배치만 정하고, WSC 등 보조도구는 위젯 체크박스로 따로 켠다.
+    8. **그리기 순서 (아래 → 위)**: 결합선 < Se, Ta < In < 도메인 벽(DW) < WSC < 기저 벡터.
+    9. **색**: Se `#fea400`, Ta `#00b0f0`, In `#a67573` · WSC 노랑, 기저 색 = 인덱스 (1 빨강, 2 초록, 3 파랑). 톤 = 초격자: 1×1 원색, √3×√3 딥톤, 2×2 파스텔톤. 실제 색은 **컬러 팔레트** 상자 (12색) 에서 바꿈 · WSC 1×1 초록, √3×√3 보라, 2×2 분홍.
+       도메인 벽(DW) 은 그 벽에 수직인 기저의 색 (a₁ ⊥ 빨강, a₂ ⊥ 초록, a₃ ⊥ 파랑), 평행 5줄 (가운데 굵게). 킹크 = 육각형 (닿지 않는 벽의 색) + 흰 화살촉 (정육면체 아이콘), 중심 = 두 DW 교점. 볼텍스 = 같은 크기 정육각형 + 정삼각형 (볼텍스: 회색 육각형 + 검정 삼각형, 안티볼텍스: 검정 육각형 + 회색 삼각형), 중심 = 세 DW 교점, 부호 = 삼각형 방향 (◀ +1 / ▶ −1, 못 정하면 흐리게).
+    10. **선택값 보존**. 코드를 고칠 때 UI 의 현재 선택값을 새 기본값(`value=`)으로 넣고,
+       위젯을 새로 만들게 되면 위젯 상태(켜진 In, 체크박스, 두께, 접힘)를 저장했다가 복원한다.
+       위젯 안 설정은 `LatticeGrid._STICKY_KEYS` 로 위젯을 새로 만들어도 유지된다.
+    11. **확장 지점**. 켜기 방식 추가 = `LIT_MODES` 에 한 항목 (`offsets` 의 값이 `fn` 의 `off` 로 전달, `opt_label` 로 선택기 이름, `size=True` 면 크기 L 입력, `walls(off)` 를 주면 "DW 표시" 가 그 선분을 그림).
+        점 모양 추가 = `SHAPE_OPTS` + 위젯 JS `SHAPES`.
+    """), open=False)
+
+
+@app.cell(hide_code=True)
+def _(anywidget, mo, panel, traitlets):
+    # 컬러 팔레트: (1×1, √3×√3, 2×2) × (WSC, a₁, a₂, a₃) = 12색. 바꾸면 격자 위젯 색이 바로 바뀜
+    PALETTE_ROWS = [("host", "1×1"), ("r3", "√3×√3"), ("r2", "2×2")]
+    PALETTE_COLS = [("wsc", "WSC"), ("a1", "a₁"), ("a2", "a₂"), ("a3", "a₃")]
+    PALETTE_DEFAULT = {  # 색 = (WSC 노랑, a₁ 빨강, a₂ 초록, a₃ 파랑) × 톤 (1×1 원색, √3×√3 딥톤, 2×2 파스텔톤)
+        "host_wsc": "#ffcc00", "host_a1": "#ff0000", "host_a2": "#00a650", "host_a3": "#0047ff",
+        "r3_wsc": "#b8860b", "r3_a1": "#991b1b", "r3_a2": "#166534", "r3_a3": "#1e3a8a",
+        "r2_wsc": "#fde68a", "r2_a1": "#fca5a5", "r2_a2": "#86efac", "r2_a3": "#93c5fd",
+    }
+
+
+    class Palette(anywidget.AnyWidget):
+        """색 선택 표 (행 = 초격자, 열 = WSC / 기저). colors = {"host_wsc": "#rrggbb", ...}"""
+
+        _esm = """
+    function render({ model, el }) {
+      const rows = model.get("rows"), cols = model.get("cols");
+      const t = document.createElement("div");
+      Object.assign(t.style, { display: "grid", gridTemplateColumns: `auto repeat(${cols.length}, auto)`,
+        justifyContent: "start", alignItems: "center", columnGap: "14px", rowGap: "4px", fontSize: "13px" });
+      const cell = (txt, bold) => { const s = document.createElement("span"); s.textContent = txt;
+        if (bold) s.style.color = "#6b7280"; t.append(s); };
+      cell("", true);
+      for (const [, lab] of cols) cell(lab, true);
+      const inputs = {};
+      for (const [rk, rlab] of rows) {
+        cell(rlab, true);
+        for (const [ck] of cols) {
+          const k = rk + "_" + ck, inp = document.createElement("input");
+          inp.type = "color";
+          Object.assign(inp.style, { width: "34px", height: "22px", padding: "0", border: "1px solid #e5e7eb",
+            borderRadius: "4px", background: "none", cursor: "pointer" });
+          inp.addEventListener("input", () => { model.set("colors", { ...model.get("colors"), [k]: inp.value }); model.save_changes(); });
+          inputs[k] = inp; t.append(inp);
+        }
+      }
+      const sync = () => { const c = model.get("colors"); for (const k in inputs) inputs[k].value = c[k] || "#000000"; };
+      sync();
+      model.on("change:colors", sync);
+      el.append(t);
+      return () => model.off("change:colors", sync);
+    }
+    export default { render };
+    """
+        colors = traitlets.Dict().tag(sync=True)
+        rows = traitlets.List().tag(sync=True)
+        cols = traitlets.List().tag(sync=True)
+
+
+    palette = mo.ui.anywidget(Palette(colors=dict(PALETTE_DEFAULT), rows=PALETTE_ROWS, cols=PALETTE_COLS))
+    panel("컬러 팔레트", palette)
+    return (palette,)
 
 
 @app.cell
-def _(mo):
+def _(mo, panel):
     # 표시 범위 (직교 좌표, 격자상수 단위): 숫자 직접 입력 (min, max)
-    xMin_ui = mo.ui.number(value=-2.0, step=0.5, label="min")
-    xMax_ui = mo.ui.number(value=2.0, step=0.5, label="max")
-    yMin_ui = mo.ui.number(value=-2.0, step=0.5, label="min")
-    yMax_ui = mo.ui.number(value=2.0, step=0.5, label="max")
-    mo.vstack([
+    xMin_ui = mo.ui.number(value=-10.0, step=0.5, label="min")
+    xMax_ui = mo.ui.number(value=10.0, step=0.5, label="max")
+    yMin_ui = mo.ui.number(value=-10.0, step=0.5, label="min")
+    yMax_ui = mo.ui.number(value=10.0, step=0.5, label="max")
+    panel("캔버스 범위", mo.vstack([
         mo.hstack([mo.md("**xRng**"), xMin_ui, xMax_ui], justify="start", gap=1),
         mo.hstack([mo.md("**yRng**"), yMin_ui, yMax_ui], justify="start", gap=1),
-    ])
+    ]))
+
     return xMax_ui, xMin_ui, yMax_ui, yMin_ui
 
 
@@ -63,29 +165,41 @@ def _(mo):
     atom_ui = mo.ui.dropdown(  # 원자 렌더링 방식
         options={"단색": "flat", "3D": "3d", "글래스": "glass"}, value="글래스", label="원자 렌더링",
     )
-    rot_ui = mo.ui.switch(value=True, label="90° 회전")  # 내용 전체를 반시계 90° 회전
-    hollow_ui = mo.ui.switch(value=False, label="hollow 점선")  # 격자점 = 육각형 중심일 때만 보임
+    rot_ui = mo.ui.checkbox(value=True, label="90° 회전")  # 내용 전체를 반시계 90° 회전
+    hollow_ui = mo.ui.checkbox(value=False, label="hollow 점선")  # 격자점 = 육각형 중심일 때만 보임
 
     return SHAPE_OPTS, atom_ui, bond_ui, hollow_ui, r_ui, rot_ui, shape_ui
 
 
 @app.cell(hide_code=True)
-def _(SHAPE_OPTS, atom_ui, bond_ui, hollow_ui, mo, r_ui, rot_ui, shape_ui):
+def _(
+    SHAPE_OPTS,
+    atom_ui,
+    bond_ui,
+    hollow_ui,
+    mo,
+    panel,
+    r_ui,
+    rot_ui,
+    shape_ui,
+):
     # 표시 옵션 한 줄: 현재 모양의 원자 종에 해당하는 r 슬라이더만 보임
     _species = SHAPE_OPTS[shape_ui.value][1]
     _items = [shape_ui, *[r_ui[s] for s in _species + ["In"]], bond_ui, atom_ui, rot_ui]
     if SHAPE_OPTS[shape_ui.value][0] == "hc_H":
         _items.append(hollow_ui)
-    mo.hstack([x.style({"white-space": "nowrap"}) for x in _items], justify="start", align="center", gap=1.5, wrap=True)
+    panel("렌더링 옵션", mo.hstack([x.style({"white-space": "nowrap"}) for x in _items], justify="start", align="center", gap=1.5, wrap=True))
 
 
 @app.cell
-def _(A1, A2, mo):
+def _(mo, np):
     # ── 점 켜기 방식 (lit mode) ─────────────────────────────────────────
     # 규칙: 방식 하나 = LIT_MODES 항목 하나 (dict).
     #   fn(pts, off) : 처음에 켤 점 [[n, m], ...]   (pts 열 = (n, m, x, y), off = (dn, dm) 평행이동)
-    #   offsets      : 고를 수 있는 offset {표시 이름: (dn, dm)}   (1개뿐이면 선택기 숨김)
-    #   basis        : 초격자 기저 (b1, b2) -> 초격자 Wigner–Seitz cell 표시용 (없으면 None)
+    #   offsets      : 고를 수 있는 옵션 {표시 이름: 값} -> fn 의 off 로 전달 (1개뿐이면 선택기 숨김)
+    #   opt_label    : 옵션 선택기 이름 (없으면 "offset")
+    #   size         : True 면 크기 L (= 3n−1) 입력을 보이고, off 끝에 L 을 붙여 전달
+    #   walls(off, pts): 도메인 벽 선분 [((n1, m1), (n2, m2)), ...] (격자 좌표, 실수 가능) -> "DW 표시" 에 사용
     # 추가: LIT_MODES 에 "표시 이름": dict(...) 로 등록 -> 드롭다운에 자동 반영
 
 
@@ -107,37 +221,198 @@ def _(A1, A2, mo):
         return lit
 
 
+    def in_triangle(n, m, V):
+        """(n, m) 이 꼭짓점 V = [(n, m), ...] 3개 삼각형 안 (경계 포함) 인지. 격자 좌표 -> 직교 좌표는 선형이라 (n, m) 에서 바로 판정."""
+        s = []
+        for (n1, m1), (n2, m2) in zip(V, V[1:] + V[:1]):
+            s.append((n2 - n1) * (m - m1) - (m2 - m1) * (n - n1))
+        return all(x >= 0 for x in s) or all(x <= 0 for x in s)
+
+
+    def tri_vertices(kind, L):
+        """삼각 도메인 꼭짓점 (n, m). L = 3n − 1 (n ≥ 1) = 2, 5, 8, 11, ...
+        정삼각형 "up"  : L a₁, L a₂, L a₃       (a₃ = −a₁−a₂)
+        역삼각형 "down": −L a₁, −L a₂, −L a₃"""
+        if kind == "up":
+            return [(L, 0), (0, L), (-L, -L)]
+        return [(-L, 0), (0, -L), (L, L)]
+
+
+    def r3_triangle(pts, off):
+        """삼각 도메인: √3×√3 도메인 두 개. off = (kind, off_in, off_out, L)
+        삼각형 tri_vertices(kind, L) 안 (경계 포함) 은 off_in, 밖은 off_out 으로 평행이동한 √3 초격자."""
+        kind, off_in, off_out, L = off
+        V = tri_vertices(kind, L)
+        r3 = lambda n, m, d: (n - d[0] + m - d[1]) % 3 == 0
+        out = []
+        for n, m, _x, _y in pts:
+            n, m = int(n), int(m)
+            if r3(n, m, off_in if in_triangle(n, m, V) else off_out):
+                out.append([n, m])
+        return out
+
+
+    def tri_walls(off, pts=None):
+        """삼각 도메인의 벽 = 삼각형 세 변."""
+        V = tri_vertices(off[0], off[-1])
+        return list(zip(V, V[1:] + V[:1]))
+
+
+    # 육각 도메인: 정삼각형과 역삼각형의 교집합 = |n+m| ≤ L, |2n−m| ≤ L, |n−2m| ≤ L
+    #   꼭짓점 = (L/3)·(2,1), (1,2), (−1,1), (−2,−1), (−1,−2), (1,−1)  (√3 방향, 직교 좌표 각도 30° + 60°k)
+    #   각 꼭짓점에서 바깥으로 반직선 벽 6개 -> 바깥 부채꼴 6개. 부채꼴 k = 각도 [30° + 60°k, 90° + 60°k)
+    #   안 = off_in, 바깥 부채꼴 = off_out[k % 2] 교대 -> 꼭짓점마다 세 도메인 (0, a₁, 2a₁) 이 만남
+    HEX_DIRS = [(2, 1), (1, 2), (-1, 1), (-2, -1), (-1, -2), (1, -1)]
+    HEX_RAY = 200  # 반직선 길이 (격자상수 단위, 화면 밖까지)
+
+
+    def in_hexagon(n, m, L):
+        return abs(n + m) <= L and abs(2 * n - m) <= L and abs(n - 2 * m) <= L
+
+
+    def hex_sector(n, m):
+        """바깥 부채꼴 번호 0..5 (직교 좌표 각도 기준)."""
+        ang = np.degrees(np.arctan2(m * np.sqrt(3) / 2, n - m / 2))
+        return int(((ang - 30) % 360) // 60)
+
+
+    def r3_hexagon(pts, off):
+        """육각 도메인: off = (kind, off_in, (off_out0, off_out1), L)."""
+        _kind, off_in, outs, L = off
+        r3 = lambda n, m, d: (n - d[0] + m - d[1]) % 3 == 0
+        out = []
+        for n, m, _x, _y in pts:
+            n, m = int(n), int(m)
+            d = off_in if in_hexagon(n, m, L) else outs[hex_sector(n, m) % 2]
+            if r3(n, m, d):
+                out.append([n, m])
+        return out
+
+
+    def hex_walls(off, pts=None):
+        """육각 도메인의 벽 = 육각형 여섯 변 + 꼭짓점에서 나가는 반직선 여섯 개."""
+        L = off[-1]
+        V = [(L / 3 * a, L / 3 * b) for a, b in HEX_DIRS]
+        sides = list(zip(V, V[1:] + V[:1]))
+        rays = [(v, (HEX_RAY * a, HEX_RAY * b)) for v, (a, b) in zip(V, HEX_DIRS)]
+        return sides + rays
+
+
+    # 허니컴 도메인: 육각 도메인의 육각형을 초격자 L a₁, L a₂ 로 반복 (육각형 = 이 초격자의 Wigner–Seitz 셀)
+    #   중심 (iL, jL) 의 육각형 색 c = (i + j) mod 3 -> 이웃 셋 (꼭짓점) 이 항상 서로 다른 도메인 (3색 벌집)
+    #   색 -> √3 offset: c=0 -> 0, c=1 -> 2a₁, c=2 -> a₁  (가운데 육각형 기준 이웃 배치가 육각 도메인과 같음)
+    HONEY_OFF = {0: (0, 0), 1: (2, 0), 2: (1, 0)}
+
+
+    def honey_cell(n, m, L):
+        """(n, m) 이 속한 육각형 중심 번호 (i, j). 가까운 후보 중 in_hexagon 인 것."""
+        i0, j0 = int(np.floor(n / L)), int(np.floor(m / L))
+        for i in (i0, i0 + 1, i0 - 1, i0 + 2):
+            for j in (j0, j0 + 1, j0 - 1, j0 + 2):
+                if in_hexagon(n - i * L, m - j * L, L):
+                    return i, j
+        return i0, j0
+
+
+    def r3_honeycomb(pts, off):
+        """허니컴 도메인: off = (kind, L)."""
+        L = off[-1]
+        out = []
+        for n, m, _x, _y in pts:
+            n, m = int(n), int(m)
+            i, j = honey_cell(n, m, L)
+            d = HONEY_OFF[(i + j) % 3]
+            if (n - d[0] + m - d[1]) % 3 == 0:
+                out.append([n, m])
+        return out
+
+
+    def honey_walls(off, pts=None):
+        """허니컴 도메인의 벽 = 화면 근처 모든 육각형의 변 (겹치는 변은 한 번만)."""
+        L = off[-1]
+        nm = np.asarray(pts)[:, :2] if pts is not None else np.array([[-20, -20], [20, 20]])
+        lo, hi = nm.min(0) / L - 2, nm.max(0) / L + 2
+        V = [(L / 3 * a, L / 3 * b) for a, b in HEX_DIRS]
+        seen, segs = set(), []
+        for i in range(int(np.floor(lo.min())), int(np.ceil(hi.max())) + 1):
+            for j in range(int(np.floor(lo.min())), int(np.ceil(hi.max())) + 1):
+                P = [(i * L + a, j * L + b) for a, b in V]
+                for p, q in zip(P, P[1:] + P[:1]):
+                    key = tuple(sorted((tuple(np.round(p, 6)), tuple(np.round(q, 6)))))
+                    if key not in seen:
+                        seen.add(key)
+                        segs.append((p, q))
+        return segs
+
+
     NO_OFFSET = {"0": (0, 0)}
     LIT_MODES = {
-        "수동 (클릭)": dict(fn=lit_manual, offsets=NO_OFFSET, basis=None),
-        "전부 켜기": dict(fn=lit_all, offsets=NO_OFFSET, basis=None),
+        "수동 (클릭)": dict(fn=lit_manual, offsets=NO_OFFSET),
+        "전부 켜기": dict(fn=lit_all, offsets=NO_OFFSET),
         # 2×2: n, m 모두 짝수. 기저 2a1, 2a2. 도메인(offset) 4개
         "2×2 초격자": dict(
             fn=superlattice(lambda n, m: n % 2 == 0 and m % 2 == 0),
             offsets={"0": (0, 0), "a₁": (1, 0), "a₂": (0, 1), "a₁+a₂": (1, 1)},
-            basis=(2 * A1, 2 * A2),
         ),
         # √3×√3 R30°: n + m 이 3의 배수. 기저 a1 - a2, 2a1 + a2 (길이 √3, 30° 회전). 도메인 3개
         "√3×√3 초격자": dict(
             fn=superlattice(lambda n, m: (n + m) % 3 == 0),
             offsets={"0": (0, 0), "a₁": (1, 0), "2a₁": (2, 0)},
-            basis=(A1 - A2, 2 * A1 + A2),
+        ),
+        # 삼각 도메인: 삼각형 안 = √3 offset 0, 밖 = 다른 offset 의 √3. 옵션 = (모양, 안 offset, 밖 offset)
+        # 크기 L 은 별도 입력 (size=True -> L = 3n − 1, n ≥ 1), fn 에는 (모양, 안, 밖, L) 로 전달
+        #   정삼각형: L a₁, L a₂, L a₃, 밖 offset a₁
+        #   역삼각형: −L a₁, −L a₂, −L a₃, 밖 offset 2a₁
+        #   (주의: √3 초격자에서 a₂ 평행이동은 a₁ 과 같은 도메인 (a₁ − a₂ 가 초격자 벡터). 세 도메인 = 0, a₁, 2a₁)
+        "삼각 도메인": dict(
+            fn=r3_triangle,
+            offsets={
+                "정삼각형 (La₁, La₂, La₃) · 안 0 / 밖 a₁": ("up", (0, 0), (1, 0)),
+                "역삼각형 (−La₁, −La₂, −La₃) · 안 0 / 밖 2a₁": ("down", (0, 0), (2, 0)),
+            },
+            opt_label="모양",
+            size=True,
+            walls=tri_walls,
+        ),
+        # 육각 도메인: 가운데 육각형 = √3 offset 0, 바깥 부채꼴 6개 = a₁ / 2a₁ 교대 (꼭짓점 = Z₃ 소용돌이)
+        "육각 도메인": dict(
+            fn=r3_hexagon,
+            offsets={
+                "안 0 / 밖 a₁, 2a₁ 교대": ("hex", (0, 0), ((1, 0), (2, 0))),
+            },
+            opt_label="배치",
+            size=True,
+            walls=hex_walls,
+        ),
+        # 허니컴 도메인: 육각 도메인의 육각형이 초격자 L a₁, L a₂ 로 반복. 꼭짓점마다 0, a₁, 2a₁ 이 만남
+        "허니컴 도메인": dict(
+            fn=r3_honeycomb,
+            offsets={"육각형 0 · 이웃 a₁ / 2a₁ (3색 벌집)": ("honey",)},
+            size=True,
+            walls=honey_walls,
         ),
     }
 
     lit_mode_ui = mo.ui.dropdown(
-        options=list(LIT_MODES), value="2×2 초격자", label="켜기 방식",
+        options=list(LIT_MODES), value="육각 도메인", label="켜기 방식",
     )
     return LIT_MODES, lit_mode_ui
 
 
 @app.cell(hide_code=True)
-def _(LIT_MODES, lit_mode_ui, mo):
-    # 초격자 offset (도메인) 선택: 방식에 offset 이 2개 이상일 때만 보임
-    _offs = LIT_MODES[lit_mode_ui.value]["offsets"]
-    offset_ui = mo.ui.dropdown(options=_offs, value=next(iter(_offs)), label="offset")
-    mo.hstack([lit_mode_ui, offset_ui] if len(_offs) > 1 else [lit_mode_ui], justify="start", gap=1)
-    return (offset_ui,)
+def _(LIT_MODES, lit_mode_ui, mo, panel):
+    # 방식별 옵션: offset / 삼각 도메인 모양 (2개 이상일 때만), 삼각형 크기 L (size 가 있는 방식만)
+    _m = LIT_MODES[lit_mode_ui.value]
+    _offs = _m["offsets"]
+    offset_ui = mo.ui.dropdown(options=_offs, value=next(iter(_offs)), label=_m.get("opt_label", "offset"))
+    # 삼각형 크기 L = 3n − 1 (n ≥ 1): 2, 5, 8, 11, ... (화살표는 3씩, 다른 값을 넣으면 가장 가까운 3n−1 로 맞춤)
+    tri_L_ui = mo.ui.number(start=2, stop=59, step=3, value=5, label="L (= 3n−1)")
+    dw_ui = mo.ui.checkbox(value=True, label="DW 표시")  # 삼각형 변 = 도메인 벽, 색 = 수직인 기저 색
+    kink_ui = mo.ui.checkbox(value=True, label="킹크")  # 벽 두 개가 꺾여 만나는 점 (육각형 + 흰 화살촉). 색 = 닿지 않는 벽의 색
+    vortex_ui = mo.ui.checkbox(value=True, label="볼텍스")  # 벽 세 개가 만나는 점 (◀ +1 회색 육각형 + 검정 삼각형 / ▶ −1 검정 육각형 + 회색 삼각형)
+    _items = [lit_mode_ui] + ([offset_ui] if len(_offs) > 1 else []) + ([tri_L_ui, dw_ui, kink_ui, vortex_ui] if _m.get("size") else [])
+    panel("인듐 흡착 옵션", mo.hstack([x.style({"white-space": "nowrap"}) for x in _items], justify="start", align="center", gap=1.5, wrap=True))
+    return dw_ui, kink_ui, offset_ui, tri_L_ui, vortex_ui
 
 
 @app.cell(hide_code=True)
@@ -202,9 +477,12 @@ def _(np):
 
 @app.cell(hide_code=True)
 def _(lattice_points, xRng, yRng):
-    pts = lattice_points(xRng, yRng)
-    print(f"격자점 {len(pts)} 개")
-    return (pts,)
+    # 선택 가능한 격자점: 프레임 (xRng, yRng) 보다 SEL_MARGIN 만큼 넓게.
+    # 프레임 경계에 걸려 잘리지만 원자가 안쪽으로 들어오는 자리도 클릭/켜기 대상이 됨
+    SEL_MARGIN = 0.5  # 격자상수 단위
+    pts = lattice_points((xRng[0] - SEL_MARGIN, xRng[1] + SEL_MARGIN), (yRng[0] - SEL_MARGIN, yRng[1] + SEL_MARGIN))
+    print(f"격자점 {len(pts)} 개 (프레임 ± {SEL_MARGIN})")
+    return SEL_MARGIN, pts
 
 
 @app.cell(hide_code=True)
@@ -276,33 +554,37 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
       clr.textContent = "모두 끄기";
       const hov = document.createElement("span");
       hov.className = "lg-hover";
-      // 기저 보이기/숨기기 알약 토글
-      const pill = document.createElement("button");
-      pill.className = "lg-pill";
-      pill.innerHTML = '<span class="lg-knob"></span><span>기저 a₁, a₂</span>';
-      pill.addEventListener("click", () => {
-        model.set("show_basis", !model.get("show_basis"));
-        model.save_changes();
-      });
-      // 격자선(최근접 결합선) 보이기/숨기기 알약 토글
-      const bpill = document.createElement("button");
-      bpill.className = "lg-pill";
-      bpill.innerHTML = '<span class="lg-knob"></span><span>격자선</span>';
-      bpill.addEventListener("click", () => {
-        model.set("show_bonds", !model.get("show_bonds"));
-        model.save_changes();
-      });
-      // Wigner–Seitz cell 토글 (host / 초격자 각각)
+      // 보이기/숨기기 체크박스 (불리안 UI 는 모두 체크박스로 통일). 반환값.box = <input type=checkbox>
       function mkPill(label, trait) {
-        const b = document.createElement("button");
-        b.className = "lg-pill";
-        b.innerHTML = `<span class="lg-knob"></span><span>${label}</span>`;
-        b.addEventListener("click", () => { model.set(trait, !model.get(trait)); model.save_changes(); });
-        return b;
+        const l = document.createElement("label");
+        l.className = "lg-chk";
+        const b = document.createElement("input");
+        b.type = "checkbox";
+        b.addEventListener("change", () => { model.set(trait, b.checked); model.save_changes(); });
+        l.append(b, document.createTextNode(label));
+        l.box = b;
+        return l;
       }
-      const whpill = mkPill("WSC host", "show_wsc_host");
-      const wspill = mkPill("WSC 초격자", "show_wsc_super");
-      bar.append(cnt, clr, pill, bpill, whpill, wspill);
+      // 기저 벡터는 하나씩 따로 체크 (a₁ = show_basis, a₂ = show_a2, a₃ = show_a3; √3: a₁′ = show_basis_r3, a₂′ = show_a2p, a₃′ = show_a3p)
+      const pill = mkPill("기저 a₁", "show_basis");
+      const a2pill = mkPill("a₂", "show_a2");
+      a2pill.className = "lg-rng";
+      const bpill = mkPill("격자선", "show_bonds");  // 최근접 결합선
+      const whpill = mkPill("WSC 1×1", "show_wsc_host");
+      const w3pill = mkPill("WSC √3×√3", "show_wsc_r3");  // 켜기 방식과 무관하게 항상 선택 가능
+      const r3bpill = mkPill("기저 a₁′ = a₂−a₃", "show_basis_r3");  // √3×√3 초격자 기저 (색 = 인덱스: 1 빨강, 2 초록, 3 파랑)
+      const a2pPill = mkPill("a₂′ = a₃−a₁", "show_a2p");
+      a2pPill.className = "lg-rng";
+      const a3pPill = mkPill("a₃′ = −a₁′−a₂′", "show_a3p");
+      // 2×2 기저 a″ᵢ = 2aᵢ (색 = 인덱스: 1 빨강, 2 초록, 3 파랑)
+      const ppPills = [["기저 a₁″ = 2a₁", "show_a1pp"], ["a₂″ = 2a₂", "show_a2pp"], ["a₃″ = 2a₃", "show_a3pp"]].map(([lab, t], i) => {
+        const p = mkPill(lab, t);
+        if (i) p.className = "lg-rng";
+        return p;
+      });
+      a3pPill.className = "lg-rng";
+      const w2pill = mkPill("WSC 2×2", "show_wsc_r2");
+      bar.append(cnt, clr, pill, bpill, whpill, w3pill, w2pill);
       // 호버 정보 전용 줄: 높이 고정 + 비었을 때 플레이스홀더 -> 호버해도 아래 그림이 밀리지 않음
       const hovLine = document.createElement("div");
       hovLine.className = "lg-hovline";
@@ -325,15 +607,66 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         return { wrap, sync: () => { const v = +model.get(trait); inp.value = v; val.textContent = v.toFixed(3); } };
       }
       const rBasis = mkRange("기저 두께", "basis_w");  // 기저 토글에 종속
-      const rWsc = mkRange("WSC 두께", "wsc_w");      // WSC host / 초격자 토글에 종속
-      bar3.append(rBasis.wrap, rWsc.wrap);
+      const rWsc = mkRange("WSC 두께", "wsc_w");      // WSC 1×1 / 초격자 토글에 종속
+      // a₃ 표시 체크박스: 기저 체크박스 옆 (기저가 켜져 있을 때만 보임)
+      const a3Lab = document.createElement("label");
+      a3Lab.className = "lg-rng";
+      const a3Box = document.createElement("input");
+      a3Box.type = "checkbox";
+      a3Box.addEventListener("change", () => { model.set("show_a3", a3Box.checked); model.save_changes(); });
+      a3Lab.append(a3Box, document.createTextNode("a₃ = −a₁−a₂"));
+      // WSC 반복 체크박스: 해당 WSC 가 켜져 있을 때만 보임
+      const repBox = {};
+      for (const [k, lab] of [["host", "반복"], ["r3", "반복"], ["r2", "반복"]]) {  // 같은 줄 WSC 이름과 중복 -> "반복" 만
+        const l = document.createElement("label");
+        l.className = "lg-rng";
+        const b = document.createElement("input");
+        b.type = "checkbox";
+        b.addEventListener("change", () => { model.set("rep_" + k, b.checked); model.save_changes(); });
+        l.append(b, document.createTextNode(lab));
+        rWsc.wrap.append(l);
+        repBox[k] = { l, b };
+      }
+      // 줄 단위 묶음: 상위 체크박스와 그 세부 핸들을 같은 줄에 (비슷한 성질끼리 한 줄)
+      bar.replaceChildren(cnt, clr, bpill);  // 1줄: In 개수 · 모두 끄기 · 격자선
+      const row = (...els) => { const r = document.createElement("div"); r.className = "lg-bar"; r.append(...els); return r; };
+      const rowWt = row(rWsc.wrap, rBasis.wrap);  // 두께 줄: WSC 두께 (WSC 켜짐) · 기저 두께 (기저 켜짐)
+      bar3.className = "lg-rows";
+      // WSC 3줄 = 표 (열 정렬): WSC · 반복 · 기저 1 · 기저 2 · 기저 3
+      const wscGrid = document.createElement("div");
+      Object.assign(wscGrid.style, { display: "grid", gridTemplateColumns: "repeat(5, auto)", justifyContent: "start",
+        alignItems: "center", columnGap: "10px", rowGap: "2px" });
+      wscGrid.append(
+        whpill, repBox.host.l, pill, a2pill, a3Lab,           // WSC 1×1 · 반복 · 기저 a₁ · a₂ · a₃
+        w3pill, repBox.r3.l, r3bpill, a2pPill, a3pPill,       // WSC √3×√3 · 반복 · a₁′ · a₂′ · a₃′
+        w2pill, repBox.r2.l, ...ppPills,                      // WSC 2×2 · 반복 · a₁″ · a₂″ · a₃″
+      );
+      bar3.append(
+        rowWt,
+        wscGrid,
+      );
       function syncSub() {
         rBasis.sync();
+        a3Box.checked = model.get("show_a3");
         rWsc.sync();
-        const b = model.get("show_basis"), w = model.get("show_wsc_host") || model.get("show_wsc_super");
-        rBasis.wrap.style.display = b ? "" : "none";
+        for (const k in repBox) {
+          repBox[k].b.checked = model.get("rep_" + k);
+          repBox[k].l.style.visibility = model.get("show_wsc_" + k) ? "" : "hidden";  // 표 칸 유지 (열 정렬)
+        }
+        const w = model.get("show_wsc_host") || model.get("show_wsc_r3") || model.get("show_wsc_r2");
+        pill.box.checked = model.get("show_basis");
+        a2pill.box.checked = model.get("show_a2");
+        r3bpill.box.checked = model.get("show_basis_r3");
+        a2pPill.box.checked = model.get("show_a2p");
+        a3pPill.box.checked = model.get("show_a3p");
+        const b = model.get("show_basis") || model.get("show_a2") || model.get("show_a3");
+        const b3 = model.get("show_basis_r3") || model.get("show_a2p") || model.get("show_a3p");
+        const PP = ["show_a1pp", "show_a2pp", "show_a3pp"];
+        PP.forEach((t, i) => { ppPills[i].box.checked = model.get(t); });
+        const b2 = PP.some(t => model.get(t));
+        rBasis.wrap.style.display = b || b3 || b2 ? "" : "none";  // 기저 두께: 1×1 / √3 기저 공통
         rWsc.wrap.style.display = w ? "" : "none";
-        bar3.style.display = b || w ? "" : "none";
+        rowWt.style.display = w || b || b3 || b2 ? "" : "none";
       }
       // 둘째 줄: 범례 (점 모양 / 반지름 / 3D 조작은 노트북 위쪽 셀의 marimo UI 에서)
       const bar2 = document.createElement("div");
@@ -354,7 +687,24 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         () => { msg.textContent = "복사됨 ✓"; setTimeout(() => msg.textContent = "", 2000); },
         (e) => { msg.textContent = "복사 실패: " + e.message; }));
       foot.append(msg, cpy);
-      root.append(bar, bar3, hovLine, bar2, svg, foot);
+      // 시각화 보조도구 상자: 토글 줄 + 세부 핸들 줄 (노트북의 panel() 과 같은 모양)
+      const tools = document.createElement("div");
+      tools.className = "lg-panel";
+      const tTitle = document.createElement("div");
+      tTitle.className = "lg-panel-title";
+      tTitle.textContent = "시각화 보조도구";
+      // 제목을 누르면 접고 펼침 (상태는 fold_tools, 위젯을 새로 만들어도 유지)
+      tTitle.classList.add("lg-fold");
+      const toolsBody = document.createElement("div");
+      toolsBody.append(bar, bar3);
+      tools.append(tTitle, toolsBody);
+      tTitle.addEventListener("click", () => { model.set("fold_tools", !model.get("fold_tools")); model.save_changes(); });
+      function syncFold() {
+        const f = model.get("fold_tools");
+        toolsBody.style.display = f ? "none" : "";
+        tTitle.textContent = (f ? "▸ " : "▾ ") + "시각화 보조도구";
+      }
+      root.append(tools, hovLine, bar2, svg, foot);
       el.appendChild(root);
 
       function mk(tag, attrs, parent) {
@@ -369,6 +719,7 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
       let basisG = null;
       let bondsG = null;
       let wscG = {};
+      const WSC_KEYS = ["host", "r3", "r2"];  // host, √3×√3, 2×2
 
       function draw() {
         svg.replaceChildren();
@@ -387,12 +738,16 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         svg.setAttribute("viewBox", `${C.x0} ${-C.y1} ${C.x1 - C.x0} ${C.y1 - C.y0}`);
 
         const defs = mk("defs", {});
+        const PC = model.get("colors") || {};  // 컬러 팔레트 (없으면 기본색)
+        const pc = (k, d) => PC[k] || d;
+        const AR = { ar1: "host_a1", ar2: "host_a2", ar3: "host_a3", ar4: "r3_a1", ar5: "r3_a2", ar6: "r3_a3",
+                     ar7: "r2_a1", ar8: "r2_a2", ar9: "r2_a3" };  // 화살촉 id -> 팔레트 키
         const f = mk("filter", { id: uid + "glow", x: "-100%", y: "-100%", width: "300%", height: "300%" }, defs);
         mk("feGaussianBlur", { stdDeviation: 0.06, result: "b" }, f);
         const mg = mk("feMerge", {}, f);
         mk("feMergeNode", { in: "b" }, mg);
         mk("feMergeNode", { in: "SourceGraphic" }, mg);
-        for (const [id, col] of [["ar1", "#dc2626"], ["ar2", "#2563eb"]]) {
+        for (const [id, d] of [["ar1", "#dc2626"], ["ar2", "#16a34a"], ["ar3", "#2563eb"], ["ar4", "#dc2626"], ["ar5", "#16a34a"], ["ar6", "#2563eb"], ["ar7", "#dc2626"], ["ar8", "#16a34a"], ["ar9", "#2563eb"]]) { const col = pc(AR[id], d);
           const m = mk("marker", { id: uid + id, viewBox: "0 0 10 10", refX: 8, refY: 5,
             markerWidth: 5, markerHeight: 5, orient: "auto-start-reverse" }, defs);
           mk("path", { d: "M0,0 L10,5 L0,10 z", fill: col }, m);
@@ -459,16 +814,37 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         // Wigner–Seitz cell (원자를 다 그린 뒤 원자 위로 옮김)
         const W = model.get("wsc") || {};
         wscG = {};
-        for (const k of ["host", "super"]) {
+        for (const k of WSC_KEYS) {
           const ww = model.get("wsc_w");  // WSC 선 두께 (격자상수 단위)
           wscG[k] = mk("g", { class: "lg-wsc " + k, "pointer-events": "none", "stroke-width": ww }, content);
-          if (W[k] && W[k].length)
-            mk("polygon", { points: W[k].map(([x, y]) => `${x},${-y}`).join(" ") }, wscG[k]);  // host, 초격자 모두 실선
+          wscG[k].style.setProperty("--wc", pc(k + "_wsc", { host: "#059669", r3: "#9333ea", r2: "#db2777" }[k]));
+          if (!(W[k] && W[k].length)) continue;
+          const ptsStr = W[k].map(([x, y]) => `${x},${-y}`).join(" ");
+          mk("polygon", { points: ptsStr }, wscG[k]);  // 원점 셀 (채움 + 실선)
+          // 반복: 그 WSC 의 격자 벡터 b1, b2 로 평행이동한 복사본을 프레임(+여유)을 덮도록 (테두리만)
+          const Bv = (model.get("wsc_basis") || {})[k];
+          if (model.get("rep_" + k) && Bv) {
+            const [b1, b2] = Bv, L = Math.min(Math.hypot(...b1), Math.hypot(...b2));
+            const half = Math.hypot(C.x1 - C.x0, C.y1 - C.y0) / 2 + 2 * L;
+            const cx = (C.x0 + C.x1) / 2, cy = (C.y0 + C.y1) / 2;
+            const N = Math.ceil(2 * half / L) + 2;
+            for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) {
+              if (!i && !j) continue;
+              const tx = i * b1[0] + j * b2[0], ty = i * b1[1] + j * b2[1];
+              if (Math.abs(tx - cx) > half || Math.abs(ty - cy) > half) continue;
+              mk("polygon", { class: "lg-rep", points: ptsStr, transform: `translate(${tx},${-ty})` }, wscG[k]);
+            }
+          }
         }
 
         // 기저 벡터
         basisG = mk("g", { class: "lg-basis", "pointer-events": "none" }, content);  // 클릭은 아래 격자점으로 통과
-        for (const [v, col, id, lab] of [[C.a1, "#dc2626", "ar1", "a₁"], [C.a2, "#2563eb", "ar2", "a₂"]]) {
+        const vecs = [];
+        if (model.get("show_basis")) vecs.push([C.a1, pc("host_a1", "#dc2626"), "ar1", "a₁"]);
+        if (model.get("show_a2")) vecs.push([C.a2, pc("host_a2", "#16a34a"), "ar2", "a₂"]);
+        if (model.get("show_a3"))  // a₃ = −a₁ − a₂ (선택)
+          vecs.push([[-C.a1[0] - C.a2[0], -C.a1[1] - C.a2[1]], pc("host_a3", "#2563eb"), "ar3", "a₃"]);
+        for (const [v, col, id, lab] of vecs) {
           mk("line", { x1: 0, y1: 0, x2: v[0], y2: -v[1], stroke: col, "stroke-width": model.get("basis_w"),
             "marker-end": `url(#${uid + id})` }, basisG);
           const t = mk("text", { x: v[0] * 1.12, y: -v[1] * 1.12 + 0.05, fill: col,
@@ -476,11 +852,35 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
           t.textContent = lab;
         }
 
+        // √3×√3 기저: a₁′ = a₂ − a₃ = a₁ + 2a₂, a₂′ = a₃ − a₁ = −2a₁ − a₂ (길이 √3, 120°)
+        const basisR3G = mk("g", { class: "lg-basis-r3", "pointer-events": "none" }, content);
+        {
+          const A = C.a1, B = C.a2;
+          const vr3 = [];
+          if (model.get("show_basis_r3")) vr3.push([[A[0] + 2 * B[0], A[1] + 2 * B[1]], pc("r3_a1", "#dc2626"), "ar4", "a₁′"]);
+          if (model.get("show_a2p")) vr3.push([[-2 * A[0] - B[0], -2 * A[1] - B[1]], pc("r3_a2", "#16a34a"), "ar5", "a₂′"]);
+          if (model.get("show_a3p"))  // a₃′ = −a₁′ − a₂′ = a₁ − a₂ (선택)
+            vr3.push([[A[0] - B[0], A[1] - B[1]], pc("r3_a3", "#2563eb"), "ar6", "a₃′"]);
+          // 2×2 기저 a″ᵢ = 2aᵢ
+          if (model.get("show_a1pp")) vr3.push([[2 * A[0], 2 * A[1]], pc("r2_a1", "#dc2626"), "ar7", "a₁″"]);
+          if (model.get("show_a2pp")) vr3.push([[2 * B[0], 2 * B[1]], pc("r2_a2", "#16a34a"), "ar8", "a₂″"]);
+          if (model.get("show_a3pp")) vr3.push([[-2 * A[0] - 2 * B[0], -2 * A[1] - 2 * B[1]], pc("r2_a3", "#2563eb"), "ar9", "a₃″"]);
+          for (const [v, col, id, lab] of vr3) {
+            mk("line", { x1: 0, y1: 0, x2: v[0], y2: -v[1], stroke: col, "stroke-width": model.get("basis_w"),
+              "marker-end": `url(#${uid + id})` }, basisR3G);
+            const t = mk("text", { x: v[0] * 1.1, y: -v[1] * 1.1 + 0.05, fill: col,
+              "font-size": 0.22, "text-anchor": "middle" }, basisR3G);
+            t.textContent = lab;
+          }
+        }
+
         // 격자점
         const inG = mk("g", { class: "lg-Ins" }, content);  // In 원자 그룹 (기판 원자 위로 옮김)
         for (const p of P) {
           const c = mk("g", { class: p.g ? "lg-site lg-ghost" : "lg-site",
             transform: `translate(${p.x},${-p.y})` }, content);
+          // 클릭 영역: In 원자 크기의 투명 원. 격자점 자체가 프레임 밖이어도 안쪽에 걸친 부분을 눌러 켤 수 있음
+          if (!p.g) mk("circle", { class: "lg-hit", r: Math.max(Rs.In ?? 0.12, R.pt ?? R.Se ?? 0) }, c);
           S.draw(mk, c, R, C);
           if (p.g) continue;  // 프레임 밖 여백 점: 장식용 (클릭·켜기 대상 아님)
           // 흡착 In 원자: 별도 그룹(inG, 맨 위)에 그림. 클릭/호버는 아래 격자점으로 전달
@@ -503,14 +903,57 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
           c.addEventListener("mouseleave", () => hov.textContent = "");
         }
         // 반사광 층: 원자 원마다 같은 크기의 원을 바로 뒤에 붙임 (글래스일 때만 보임)
-        for (const e of content.querySelectorAll(".lg-Se, .lg-Ta, .lg-In, .lg-site > circle:not(.lg-H)")) {
+        for (const e of content.querySelectorAll(".lg-Se, .lg-Ta, .lg-In, .lg-site > circle:not(.lg-H):not(.lg-hit)")) {
           const h = e.cloneNode(false);
           h.setAttribute("class", "lg-hl");
           e.after(h);
         }
         content.appendChild(inG);  // z-order: 결합선 < 기판 원자(Se, Ta) < In < WSC < 기저
-        for (const k of ["host", "super"]) content.appendChild(wscG[k]);  // WSC (클릭은 통과)
+        // 도메인 벽 (DW): 격자 좌표 (n, m) 선분 -> 화면 좌표. 색 = 수직인 기저 색. In 위, WSC 아래
+        const dwG = mk("g", { class: "lg-dw", "pointer-events": "none" }, content);
+        const toXY = ([n, m]) => [n * C.a1[0] + m * C.a2[0], n * C.a1[1] + m * C.a2[1]];
+        for (const s of model.get("dw") || []) {
+          const [x1, y1] = toXY(s.nm[0]), [x2, y2] = toXY(s.nm[1]);
+          // 평행한 5줄: 가운데(3번) 가장 굵고 바깥(1, 5번) 가장 얇게
+          const dx = x2 - x1, dy = -y2 + y1, len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len, ny = dx / len, gap = model.get("dw_gap"), w0 = model.get("dw_w");
+          for (const [k, f] of [[-2, 0.25], [-1, 0.55], [0, 1], [1, 0.55], [2, 0.25]]) {
+            const ox = k * gap * nx, oy = k * gap * ny;
+            mk("line", { x1: x1 + ox, y1: -y1 + oy, x2: x2 + ox, y2: -y2 + oy, stroke: s.color,
+              "stroke-width": w0 * f, "stroke-linecap": "round" }, dwG);
+          }
+        }
+        // 킹크: 벽 두 개가 꺾여 만나는 점. 정육면체 아이콘 모양 = 육각형 (색 = 그 점에 닿지 않는 벽의 색) + 흰 화살촉.
+        // 육각형 중심 = 두 DW 의 교점. 화살촉 두 변은 두 벽과 평행, 홈 끝 = 화살촉 삼각형의 무게중심 = 교점
+        for (const kk of model.get("kinks") || []) {
+          const V = toXY(kk.nm), T = toXY(kk.tip);  // tip = 꼭짓점에서 각의 이등분선 안쪽으로 1 만큼
+          let bx = T[0] - V[0], by = -(T[1] - V[1]);  // 화면 좌표 (y 뒤집음), 안쪽 방향
+          const bl = Math.hypot(bx, by) || 1; bx /= bl; by /= bl;
+          const h = kk.half, arm = model.get("kink_arm"), c = Math.cos(h), s = Math.sin(h);  // h = 꺾인 각의 절반
+          const vx = V[0], vy = -V[1], cd = arm * c * 2 / 3;  // 끝 -> 무게중심 거리
+          const ax = vx - cd * bx, ay = vy - cd * by;  // 화살촉 끝 (바깥쪽)
+          const p1 = [ax + arm * (bx * c - by * s), ay + arm * (bx * s + by * c)];   // 벽 1 과 평행
+          const p2 = [ax + arm * (bx * c + by * s), ay + arm * (-bx * s + by * c)];  // 벽 2 와 평행
+          const R = Math.max(cd, Math.hypot(p1[0] - vx, p1[1] - vy)) / 0.9, t0 = Math.atan2(-by, -bx);  // 꼭짓점이 화살촉 끝 방향
+          const hex = [0, 1, 2, 3, 4, 5].map(i => `${vx + R * Math.cos(t0 + i * Math.PI / 3)},${vy + R * Math.sin(t0 + i * Math.PI / 3)}`).join(" ");
+          mk("polygon", { points: hex, fill: kk.color, stroke: "#fff", "stroke-width": model.get("dw_w") * 0.5, "stroke-linejoin": "round" }, dwG);
+          mk("polygon", { points: `${ax},${ay} ${p1[0]},${p1[1]} ${vx},${vy} ${p2[0]},${p2[1]}`, fill: "#fff", "stroke-linejoin": "round" }, dwG);
+        }
+        // 볼텍스: 벽 세 개가 만나는 점. 킹크 아이콘과 같은 크기의 정육각형 (중심 = 세 DW 교점) 안에 정삼각형. 볼텍스 = 회색 육각형 + 검정 삼각형, 안티볼텍스 = 검정 육각형 + 회색 삼각형.
+        // 부호 = 삼각형 방향: +1 (볼텍스) ◀, −1 (안티볼텍스) ▶ (화면 기준). 부호를 못 정하면 (둘레 In 부족) 삼각형 없이 흐리게
+        for (const vv of model.get("vortices") || []) {
+          const V = toXY(vv.nm), vx = V[0], vy = -V[1], R = model.get("kink_arm") / Math.sqrt(3) / 0.9, r = 0.62 * R;
+          const up = vv.sign >= 0 ? -1 : 1;  // 화면 y 는 아래로 증가
+          const P = (rr, t) => `${vx + rr * Math.cos(t)},${vy + up * rr * Math.sin(t)}`;
+          const hex = [0, 1, 2, 3, 4, 5].map(i => P(R, Math.PI / 2 + i * Math.PI / 3)).join(" ");  // 꼭짓점이 위/아래 (삼각형 꼭짓점과 맞춤)
+          mk("polygon", { points: hex, fill: vv.sign > 0 ? "#d1d5db" : "#111827", stroke: "#fff", "stroke-width": model.get("dw_w") * 0.5,
+            "stroke-linejoin": "round", opacity: vv.sign ? 1 : 0.35 }, dwG);
+          const t0 = vv.sign > 0 ? Math.PI : 0;  // ◀ / ▶
+          if (vv.sign) mk("polygon", { points: [0, 1, 2].map(i => `${vx + r * Math.cos(t0 + i * 2 * Math.PI / 3)},${vy + r * Math.sin(t0 + i * 2 * Math.PI / 3)}`).join(" "), fill: vv.sign > 0 ? "#111827" : "#d1d5db", "stroke-linejoin": "round" }, dwG);
+        }
+        for (const k of WSC_KEYS) content.appendChild(wscG[k]);  // WSC (클릭은 통과)
         content.appendChild(basisG);
+        content.appendChild(basisR3G);
         paint();
         if (pill) showBasis();
         showBonds();
@@ -559,31 +1002,28 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         const lit = new Set(model.get("lit").map(([n, m]) => key(n, m)));
         for (const [k, c] of circles) c.classList.toggle("on", lit.has(k));
         for (const [k, a] of inAtoms) a.classList.toggle("on", lit.has(k));
-        cnt.textContent = `In 원자: ${lit.size}`;
+        // 개수 = 지금 보이는 (선택 가능한) 격자점 중 켜진 것만. 회전 전 프레임 쪽 점은 lit 에 있어도 세지 않음
+        const vis = model.get("points").filter(p => !p.g && lit.has(key(p.n, p.m))).length;
+        cnt.textContent = `In 원자: ${vis}`;
       }
 
       function showBonds() {
         const on = model.get("show_bonds");
-        bpill.classList.toggle("on", on);
-        bpill.setAttribute("aria-pressed", on);
+        bpill.box.checked = on;
         if (bondsG) bondsG.style.display = on ? "" : "none";
       }
 
       function showWsc() {
-        const hasSup = ((model.get("wsc") || {}).super || []).length > 0;
-        wspill.style.display = hasSup ? "" : "none";  // 초격자가 없으면 토글 숨김
-        for (const [k, b, t] of [["host", whpill, "show_wsc_host"], ["super", wspill, "show_wsc_super"]]) {
+        for (const [k, b, t] of [["host", whpill, "show_wsc_host"], ["r3", w3pill, "show_wsc_r3"], ["r2", w2pill, "show_wsc_r2"]]) {
           const on = model.get(t);
-          b.classList.toggle("on", on);
-          b.setAttribute("aria-pressed", on);
+          b.box.checked = on;
           if (wscG[k]) wscG[k].style.display = on ? "" : "none";
         }
       }
 
       function showBasis() {
-        const on = model.get("show_basis");
-        pill.classList.toggle("on", on);
-        pill.setAttribute("aria-pressed", on);
+        const on = true;  // 기저는 벡터별 체크로 그리기 단계에서 거름 (그룹은 항상 보임)
+        pill.box.checked = model.get("show_basis");
         if (basisG) basisG.style.display = on ? "" : "none";
       }
 
@@ -592,14 +1032,28 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
       model.on("change:show_basis", showBasis);
       model.on("change:show_bonds", showBonds);
       model.on("change:show_wsc_host", showWsc);
-      model.on("change:show_wsc_super", showWsc);
+      model.on("change:show_wsc_r3", showWsc);
+      model.on("change:show_wsc_r2", showWsc);
       model.on("change:wsc", draw);
+      model.on("change:dw", draw);
+      model.on("change:kinks", draw);
+      model.on("change:vortices", draw);
+      model.on("change:colors", draw);
       model.on("change:radii", draw);
       model.on("change:atom_style", show3d);
       model.on("change:bond_w", draw);
       model.on("change:wsc_w", draw);
       model.on("change:basis_w", draw);
-      for (const t of ["show_basis", "show_wsc_host", "show_wsc_super", "basis_w", "wsc_w"]) model.on("change:" + t, syncSub);
+      model.on("change:show_a3", draw);
+      for (const t of ["show_basis", "show_a2", "show_a2p", "show_a1pp", "show_a2pp", "show_a3pp"]) { model.on("change:" + t, draw); model.on("change:" + t, syncSub); }
+      model.on("change:show_basis_r3", draw);
+      model.on("change:show_basis_r3", syncSub);
+      model.on("change:show_a3p", draw);
+      model.on("change:show_a3p", syncSub);
+      model.on("change:show_a3", syncSub);
+      model.on("change:fold_tools", syncFold);
+      for (const t of ["rep_host", "rep_r3", "rep_r2", "wsc_basis"]) model.on("change:" + t, draw);
+      for (const t of ["show_basis", "show_wsc_host", "show_wsc_r3", "show_wsc_r2", "basis_w", "wsc_w", "rep_host", "rep_r3", "rep_r2"]) model.on("change:" + t, syncSub);
       model.on("change:show_hollow", showHollow);
       model.on("change:points", draw);
       model.on("change:cfg", draw);
@@ -607,19 +1061,34 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
       draw();
       showBasis();
       syncSub();
+      syncFold();
       return () => {
         model.off("change:lit", paint);
         model.off("change:show_basis", showBasis);
         model.off("change:show_bonds", showBonds);
         model.off("change:show_wsc_host", showWsc);
-        model.off("change:show_wsc_super", showWsc);
+        model.off("change:show_wsc_r3", showWsc);
+        model.off("change:show_wsc_r2", showWsc);
         model.off("change:wsc", draw);
+        model.off("change:dw", draw);
+        model.off("change:kinks", draw);
+        model.off("change:vortices", draw);
+        model.off("change:colors", draw);
         model.off("change:radii", draw);
         model.off("change:atom_style", show3d);
         model.off("change:bond_w", draw);
         model.off("change:wsc_w", draw);
         model.off("change:basis_w", draw);
-        for (const t of ["show_basis", "show_wsc_host", "show_wsc_super", "basis_w", "wsc_w"]) model.off("change:" + t, syncSub);
+        model.off("change:show_a3", draw);
+        for (const t of ["show_basis", "show_a2", "show_a2p", "show_a1pp", "show_a2pp", "show_a3pp"]) { model.off("change:" + t, draw); model.off("change:" + t, syncSub); }
+        model.off("change:show_basis_r3", draw);
+        model.off("change:show_basis_r3", syncSub);
+        model.off("change:show_a3p", draw);
+        model.off("change:show_a3p", syncSub);
+        model.off("change:show_a3", syncSub);
+        model.off("change:fold_tools", syncFold);
+        for (const t of ["rep_host", "rep_r3", "rep_r2", "wsc_basis"]) model.off("change:" + t, draw);
+        for (const t of ["show_basis", "show_wsc_host", "show_wsc_r3", "show_wsc_r2", "basis_w", "wsc_w", "rep_host", "rep_r3", "rep_r2"]) model.off("change:" + t, syncSub);
         model.off("change:show_hollow", showHollow);
         model.off("change:points", draw);
         model.off("change:cfg", draw);
@@ -632,14 +1101,14 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
     _CSS = """
     .lg-root { font-family: sans-serif; background: #fff; color: #111; }
     .lg-root svg { display: block; }
+    .lg-panel { border: 1px solid #e5e7eb; border-radius: 10px; padding: 8px 10px 6px; margin: 4px 0 6px; background: #fcfcfd; }
+    .lg-fold { cursor: pointer; user-select: none; }
+    .lg-rows > .lg-bar { padding: 3px 4px; }
+    .lg-panel-title { font-size: 12px; font-weight: 600; color: #6b7280; letter-spacing: .02em; padding: 0 4px 2px; }
     .lg-bar { padding: 6px 4px; font-size: 13px; display: flex; gap: 10px; align-items: center; }
-    .lg-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px;
-               border: 1px solid #d1d5db; border-radius: 999px; background: #f3f4f6;
-               color: #6b7280; font-size: 12px; cursor: pointer; transition: all .15s; }
-    .lg-pill .lg-knob { width: 14px; height: 14px; border-radius: 50%; background: #9ca3af;
-                        transition: all .15s; }
-    .lg-pill.on { background: #eff6ff; border-color: #93c5fd; color: #1e40af; }
-    .lg-pill.on .lg-knob { background: #2563eb; }
+    .lg-chk, .lg-rng > label { display: inline-flex; align-items: center; gap: 5px; font-size: 13px;
+                                color: #374151; cursor: pointer; user-select: none; white-space: nowrap; }
+    .lg-root input[type=checkbox] { margin: 0; width: 14px; height: 14px; cursor: pointer; accent-color: #2563eb; }
     .lg-hover { color: #666; font-family: monospace; font-size: 12px; }
     .lg-hovline { height: 20px; line-height: 20px; padding: 0 4px; overflow: hidden; white-space: nowrap; }
     .lg-hovline .lg-hover:empty::before { content: "격자점 위에 마우스를 올리면 (n, m), (x, y) 표시"; color: #bbb;
@@ -647,6 +1116,7 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
     .lg-site { fill: #c9ced6; stroke: #6b7280; stroke-width: 1px;
                vector-effect: non-scaling-stroke; cursor: pointer; transition: fill .15s; }
     .lg-site * { vector-effect: non-scaling-stroke; }
+    .lg-site .lg-hit { fill: transparent; stroke: none; pointer-events: all; }
     .lg-stripe { fill: none; stroke: #fff; stroke-opacity: .85; stroke-width: 1.5px; }
     .lg-sel { font-size: 12px; padding: 2px 4px; border: 1px solid #d1d5db; border-radius: 6px;
               background: #fff; color: #111; }
@@ -693,8 +1163,8 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
     .lg-btn:hover { background: #eff6ff; border-color: #93c5fd; }
     .lg-msg { font-size: 12px; color: #059669; }
     .lg-wsc polygon { stroke-linejoin: round; }
-    .lg-wsc.host polygon { fill: rgba(16, 185, 129, .12); stroke: #059669; }
-    .lg-wsc.super polygon { fill: rgba(147, 51, 234, .08); stroke: #9333ea; }
+    .lg-wsc polygon { fill: var(--wc); fill-opacity: .1; stroke: var(--wc); }  /* --wc = 컬러 팔레트 WSC 색 */
+    .lg-wsc .lg-rep { fill: none !important; }  /* 반복 복사본은 테두리만 */
     .lg-In { display: none; cursor: pointer; vector-effect: non-scaling-stroke; fill: #a67573; stroke: #6b4442; stroke-width: 1px; }
     .lg-In.on { display: inline; }
     .lg-dot.lg-In { background: #a67573; border-color: #6b4442; }
@@ -710,17 +1180,41 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         cfg = traitlets.Dict().tag(sync=True)
         lit = traitlets.List().tag(sync=True)
         show_basis = traitlets.Bool(True).tag(sync=True)
+        colors = traitlets.Dict().tag(sync=True)  # 컬러 팔레트 {"host_wsc", "host_a1", ..., "r2_a3"} -> 화살표 / WSC 색
         show_bonds = traitlets.Bool(True).tag(sync=True)  # 삼각 격자선 표시
         shape = traitlets.Unicode("circle").tag(sync=True)  # 점 모양 (JS SHAPES 의 키)
-        wsc = traitlets.Dict().tag(sync=True)  # Wigner–Seitz cell 꼭짓점 {"host": [[x, y], ...], "super": [...]}
+        wsc = traitlets.Dict().tag(sync=True)  # Wigner–Seitz cell 꼭짓점 {"host": [[x, y], ...], "r3": [...], "r2": [...]}
         show_wsc_host = traitlets.Bool(True).tag(sync=True)
-        show_wsc_super = traitlets.Bool(True).tag(sync=True)
+        show_wsc_r3 = traitlets.Bool(True).tag(sync=True)  # √3×√3 WSC
+        show_wsc_r2 = traitlets.Bool(False).tag(sync=True)  # 2×2 WSC
+        rep_host = traitlets.Bool(False).tag(sync=True)  # WSC 반복 (격자 전체에 타일링)
+        rep_r3 = traitlets.Bool(False).tag(sync=True)
+        rep_r2 = traitlets.Bool(False).tag(sync=True)
+        fold_tools = traitlets.Bool(False).tag(sync=True)  # 시각화 보조도구 상자 접힘
+        dw = traitlets.List().tag(sync=True)  # 도메인 벽 선분 [{"nm": [[n1, m1], [n2, m2]], "color": "#..."}, ...]
+        dw_w = traitlets.Float(0.06).tag(sync=True)  # DW 가운데 줄 두께 (격자상수 단위). 2·4번 = 0.55배, 1·5번 = 0.25배
+        kink_arm = traitlets.Float(0.9).tag(sync=True)  # 킹크 화살촉 변 길이 (격자상수), 육각형 크기도 이것에 비례
+        kinks = traitlets.List().tag(sync=True)
+        vortices = traitlets.List().tag(sync=True)  # 볼텍스 [{"nm": [n, m], "sign": ±1, "arms": [{"tip": [n, m], "color": "#..."}] * 3}, ...]  # 킹크 [{"nm": [n, m], "tip": [n, m], "color": "#..."}, ...]
+        dw_gap = traitlets.Float(0.07).tag(sync=True)  # DW 5줄 사이 간격 (격자상수 단위)
+        wsc_basis = traitlets.Dict().tag(sync=True)  # WSC 별 격자 벡터 {"host": [b1, b2], ...} (화면 좌표)
+        # WSC 종류별 격자 벡터 (반복 표시용)
+        WSC_BASIS = {"host": (A1, A2), "r3": (A1 - A2, 2 * A1 + A2), "r2": (2 * A1, 2 * A2)}
         atom_style = traitlets.Unicode("flat").tag(sync=True)  # 원자 렌더링: flat | 3d (결합선도 원통) | glass
         bond_w = traitlets.Float(0.025).tag(sync=True)  # 결합선 두께 (격자상수 단위)
         wsc_w = traitlets.Float(0.015).tag(sync=True)  # WSC 선 두께 (격자상수 단위, 위젯 안 핸들)
         basis_w = traitlets.Float(0.02).tag(sync=True)  # 기저 화살표 두께 (격자상수 단위, 위젯 안 핸들)
         # 위젯을 새로 만들어도 (켜기 방식/offset 변경 등) 유지할 값: 마지막 값을 클래스 공용 저장소에 기억
-        _STICKY_KEYS = ("show_basis", "show_bonds", "show_wsc_host", "show_wsc_super", "basis_w", "wsc_w")
+        show_a3 = traitlets.Bool(False).tag(sync=True)  # 기저 a₃ = −a₁−a₂ 표시
+        show_a2 = traitlets.Bool(True).tag(sync=True)  # 기저 a₂ 표시 (a₁ 은 show_basis)
+        show_a1pp = traitlets.Bool(False).tag(sync=True)  # 2×2 기저 a₁″ = 2a₁
+        show_a2pp = traitlets.Bool(False).tag(sync=True)  # 2×2 기저 a₂″ = 2a₂
+        show_a3pp = traitlets.Bool(False).tag(sync=True)  # 2×2 기저 a₃″ = 2a₃
+        show_a2p = traitlets.Bool(False).tag(sync=True)  # √3 기저 a₂′ = a₃−a₁ 표시 (a₁′ 은 show_basis_r3)
+        show_a3p = traitlets.Bool(False).tag(sync=True)  # √3 기저 a₃′ = −a₁′−a₂′ = a₁−a₂ 표시
+        show_basis_r3 = traitlets.Bool(False).tag(sync=True)  # √3×√3 기저 a₁′ = a₂−a₃, a₂′ = a₃−a₁
+        _STICKY_KEYS = ("show_basis", "show_bonds", "show_wsc_host", "show_wsc_r3", "show_wsc_r2", "basis_w", "wsc_w", "show_a3", "show_basis_r3", "show_a3p", "show_a2", "show_a2p", "show_a1pp", "show_a2pp", "show_a3pp",
+                        "rep_host", "rep_r3", "rep_r2", "fold_tools")
         _sticky = {}
         show_hollow = traitlets.Bool(True).tag(sync=True)  # hollow 자리 점선 표식
         radii = traitlets.Dict().tag(sync=True)  # 원자 종별 반지름 {"pt": 일반 점, "Se": .., "Ta": ..}, 위젯 슬라이더로 조절
@@ -728,13 +1222,13 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         rot90 = traitlets.Bool(False).tag(sync=True)  # 이미지 90° 회전 (반시계). 바꾸면 Python 이 좌표를 다시 계산
 
         def __init__(self, pts, xRng, yRng, size=640, r_dot=0.09, pad=0.15, margin=1.0, lit=None, shape="circle",
-                     wsc=None, rot90=False):
+                     wsc=None, rot90=False, sel=0.0):
             x0, x1 = xRng[0] - pad, xRng[1] + pad
             y0, y1 = yRng[0] - pad, yRng[1] + pad
             # 회전과 무관한 원본 정보 (rot90 이 바뀌면 여기서 다시 계산)
             self._geom = dict(
-                pts=pts, xRng=tuple(map(float, xRng)), yRng=tuple(map(float, yRng)), margin=margin,
-                wsc=wsc or {"host": [], "super": []},
+                pts=pts, xRng=tuple(map(float, xRng)), yRng=tuple(map(float, yRng)), margin=margin, sel=sel,
+                wsc=wsc or {"host": [], "r3": [], "r2": []},
                 cfg0={
                     "x0": x0, "x1": x1, "y0": y0, "y1": y1,
                     "xr": list(map(float, xRng)), "yr": list(map(float, yRng)),
@@ -760,11 +1254,11 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
             프레임은 그대로 두고 내용만 돌림. 회전 후 프레임 안에 오는 격자점 = 프레임을 역회전한 범위 안의 점.
             """
             g = self._geom
-            xRng, yRng, margin = g["xRng"], g["yRng"], g["margin"]
+            xRng, yRng, margin, sel = g["xRng"], g["yRng"], g["margin"], g["sel"]
             if rot:
                 R = lambda x, y: (-float(y), float(x))
                 sx, sy = yRng, (-xRng[1], -xRng[0])  # 역회전한 프레임 범위
-                inside_pts = lattice_points(sx, sy)
+                inside_pts = lattice_points((sx[0] - sel, sx[1] + sel), (sy[0] - sel, sy[1] + sel))  # pts 와 같은 선택 여유
             else:
                 R = lambda x, y: (float(x), float(y))
                 sx, sy = xRng, yRng
@@ -783,13 +1277,14 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
                 points=[to_pt(*p, False) for p in inside_pts] + [to_pt(*p, True) for p in ghost],
                 cfg=cfg,
                 wsc={k: [list(R(*v)) for v in vs] for k, vs in g["wsc"].items()},
+                wsc_basis={k: [list(R(*b)) for b in bs] for k, bs in self.WSC_BASIS.items()},
             )
 
         @traitlets.observe("rot90")
         def _on_rot90(self, change):
             b = self._build(change["new"])
             with self.hold_sync():
-                self.points, self.cfg, self.wsc = b["points"], b["cfg"], b["wsc"]
+                self.points, self.cfg, self.wsc, self.wsc_basis = b["points"], b["cfg"], b["wsc"], b["wsc_basis"]
 
 
     return (LatticeGrid,)
@@ -801,26 +1296,43 @@ def _(
     A2,
     LIT_MODES,
     LatticeGrid,
+    SEL_MARGIN,
+    lattice_points,
     lit_mode_ui,
     mo,
+    np,
     offset_ui,
     pts,
+    tri_L_ui,
     wigner_seitz,
     xRng,
     yRng,
 ):
     _mode = LIT_MODES[lit_mode_ui.value]
-    _dn, _dm = offset_ui.value
-    init_lit = _mode["fn"](pts, (_dn, _dm))  # 선택한 방식으로 켜고 시작 (이후 클릭으로 수정 가능)
-    # Wigner–Seitz cell: host, 초격자 모두 원점 중심 (무게중심 공유, offset 과 무관)
+    _off, _note = offset_ui.value, None
+    tri_L = None  # 실제로 쓴 삼각형 크기 (size 가 있는 방식만)
+    if _mode.get("size"):  # 삼각형 크기 L: 3n − 1 (n ≥ 1) 로 맞춤
+        _L = int(round(tri_L_ui.value))
+        _Lv = max(2, 3 * round((_L + 1) / 3) - 1)
+        if _Lv != _L:
+            _note = f"L = {_L} 은 3n−1 (n ≥ 1) 이 아니어서 L = {_Lv} 로 계산했습니다."
+        _off = (*_off, _Lv)
+        tri_L = _Lv
+    # all_pts (켜기 / DW 범위) = 프레임 점 + 90° 회전 시 보이는 점 (역회전 프레임) 의 합집합.
+    # (회전은 위젯 안에서 좌표만 돌리므로, 프레임이 비대칭이면 회전 후 보이는 점이 pts 와 다름)
+    _rot_pts = lattice_points((yRng[0] - SEL_MARGIN, yRng[1] + SEL_MARGIN), (-xRng[1] - SEL_MARGIN, -xRng[0] + SEL_MARGIN))
+    _seen = {(int(p[0]), int(p[1])) for p in pts}
+    all_pts = np.vstack([pts] + [p[None] for p in _rot_pts if (int(p[0]), int(p[1])) not in _seen])
+    init_lit = _mode["fn"](all_pts, _off)  # 선택한 방식으로 켜고 시작 (이후 클릭으로 수정 가능)
+    # Wigner–Seitz cell: 모두 원점 중심 (무게중심 공유). 켜기 방식과 무관, 위젯 토글로 각각 표시
     wsc_polys = {
         "host": wigner_seitz(A1, A2).tolist(),
-        "super": [] if _mode["basis"] is None
-        else wigner_seitz(*_mode["basis"]).tolist(),
+        "r3": wigner_seitz(A1 - A2, 2 * A1 + A2).tolist(),  # √3×√3 R30°
+        "r2": wigner_seitz(2 * A1, 2 * A2).tolist(),  # 2×2
     }
-    grid = mo.ui.anywidget(LatticeGrid(pts, xRng, yRng, lit=init_lit, wsc=wsc_polys))
-    grid
-    return (grid,)
+    grid = mo.ui.anywidget(LatticeGrid(pts, xRng, yRng, lit=init_lit, wsc=wsc_polys, sel=SEL_MARGIN))
+    mo.vstack([mo.callout(mo.md(_note), kind="warn"), grid]) if _note else grid
+    return all_pts, grid, tri_L
 
 
 @app.cell(hide_code=True)
@@ -832,6 +1344,105 @@ def _(SHAPE_OPTS, atom_ui, bond_ui, grid, hollow_ui, r_ui, rot_ui, shape_ui):
     grid.bond_w = bond_ui.value
     grid.show_hollow = hollow_ui.value
     grid.rot90 = rot_ui.value
+
+
+@app.cell(hide_code=True)
+def _(grid, palette):
+    # 컬러 팔레트 -> 격자 위젯 색
+    grid.colors = dict(palette.value["colors"])
+
+
+@app.cell(hide_code=True)
+def _(
+    A1,
+    A2,
+    LIT_MODES,
+    all_pts,
+    dw_ui,
+    grid,
+    kink_ui,
+    lattice_points,
+    lit_mode_ui,
+    np,
+    offset_ui,
+    tri_L,
+    vortex_ui,
+):
+    # 도메인 벽 (DW) + 킹크 + 볼텍스 표시: 방식의 walls(off) 선분들. 범위 = all_pts (90° 회전해도 보이는 범위 전체). 색 = 그 변에 (가장 가깝게) 수직인 기저 색 (a₁ 빨강, a₂ 초록, a₃ 파랑)
+    _BASES = [(A1, "#dc2626"), (A2, "#16a34a"), (-A1 - A2, "#2563eb")]
+    _segs = []
+    _walls = LIT_MODES[lit_mode_ui.value].get("walls")
+    if tri_L is not None and _walls:  # 벽은 항상 계산 (킹크 / 볼텍스가 씀), 그리기만 DW 표시에 따름
+        for _p, _q in _walls((*offset_ui.value, tri_L), all_pts):
+            _d = (_q[0] - _p[0]) * A1 + (_q[1] - _p[1]) * A2
+            _d = _d / np.linalg.norm(_d)
+            _col = min(_BASES, key=lambda b: abs(_d @ b[0]) / np.linalg.norm(b[0]))[1]
+            _segs.append({"nm": [list(map(float, _p)), list(map(float, _q))], "color": _col})
+    grid.dw = _segs if dw_ui.value else []
+
+    # 킹크: 끝점을 정확히 두 벽이 공유하고 두 벽이 평행하지 않은 점. 색 = 세 기저 색 중 그 두 벽에 없는 색
+    _ends = {}
+    for _s in _segs:
+        for _i in (0, 1):
+            _v, _w = np.array(_s["nm"][_i]), np.array(_s["nm"][1 - _i])
+            _ends.setdefault(tuple(np.round(_v, 6)), []).append((_w - _v, _s["color"]))
+    _kinks = []
+    if kink_ui.value:
+        _cart = lambda v: v[0] * A1 + v[1] * A2
+        for _v, _es in _ends.items():
+            if len(_es) != 2:
+                continue
+            _u = [_cart(e) / np.linalg.norm(_cart(e)) for e, _c in _es]
+            if abs(_u[0] @ _u[1]) > 0.999:  # 일직선 = 꺾이지 않음
+                continue
+            _b = _u[0] + _u[1]
+            _b = _b / np.linalg.norm(_b)
+            _bm = 2 * _b[1] / np.sqrt(3)
+            _bn = _b[0] + _bm / 2  # 직교 -> (n, m)
+            _left = [c for _a, c in _BASES if c not in {_es[0][1], _es[1][1]}]
+            _kinks.append({"nm": [float(_v[0]), float(_v[1])], "tip": [float(_v[0] + _bn), float(_v[1] + _bm)], "color": _left[0] if len(_left) == 1 else "#111827",
+                           "half": float(np.arccos(np.clip(_u[0] @ _u[1], -1, 1)) / 2)})
+    grid.kinks = _kinks
+
+    # 볼텍스: 끝점을 세 벽이 공유하는 점. 부호 = 둘레 세 도메인의 √3 위상 ((n + m) mod 3) 이 반시계로 0 → 1 → 2 순서면 +1, 반대면 −1.
+    # 위상은 각 부채꼴 안쪽 (교점에서 1.5) 근처 격자점에 켜기 방식을 직접 적용해서 읽음 -> 프레임 밖 도메인도 정해짐
+    _vort = []
+    if vortex_ui.value:
+        _fn, _off_full = LIT_MODES[lit_mode_ui.value]["fn"], (*offset_ui.value, tri_L)
+        _cand = []
+        for _v, _es in _ends.items():
+            if len(_es) != 3:
+                continue
+            _arms = []
+            for _e, _c in _es:
+                _u = _e[0] * A1 + _e[1] * A2
+                _u = _u / np.linalg.norm(_u)
+                _m = 2 * _u[1] / np.sqrt(3)
+                _arms.append((float(np.arctan2(_u[1], _u[0])), [float(_v[0] + _u[0] + _m / 2), float(_v[1] + _m)], _c))
+            _arms.sort(key=lambda a: a[0])
+            _vc = _v[0] * A1 + _v[1] * A2
+            _samp = []
+            for _i in range(3):
+                _t0, _t1 = _arms[_i][0], _arms[(_i + 1) % 3][0]
+                _t1 = _t1 if _t1 > _t0 else _t1 + 2 * np.pi
+                _s = _vc + 1.5 * np.array([np.cos((_t0 + _t1) / 2), np.sin((_t0 + _t1) / 2)])
+                _lp = lattice_points((_s[0] - 1.2, _s[0] + 1.2), (_s[1] - 1.2, _s[1] + 1.2))
+                _samp.append(_lp[np.linalg.norm(_lp[:, 2:] - _s, axis=1) < 1.2])
+            _cand.append((_v, _arms, _samp))
+        _allc = [p for _v, _a, _sm in _cand for s in _sm for p in s]
+        _on = {(int(n), int(m)) for n, m in _fn(np.array(_allc).reshape(-1, 4), _off_full)} if _allc else set()
+        for _v, _arms, _samp in _cand:
+            _ph = []  # 반시계 순서의 세 부채꼴 (벽 i 와 i+1 사이) 의 도메인 위상
+            for _s in _samp:
+                _hit = [(int(p[0]) + int(p[1])) % 3 for p in _s if (int(p[0]), int(p[1])) in _on]
+                _ph.append(int(np.bincount(_hit, minlength=3).argmax()) if _hit else None)
+            if None in _ph:
+                _sign = 0
+            else:
+                _d = [(_ph[(_i + 1) % 3] - _ph[_i]) % 3 for _i in range(3)]
+                _sign = 1 if _d == [1, 1, 1] else -1 if _d == [2, 2, 2] else 0
+            _vort.append({"nm": [float(_v[0]), float(_v[1])], "sign": _sign, "arms": [{"tip": p, "color": c} for _t, p, c in _arms]})
+    grid.vortices = _vort
 
 
 @app.cell(hide_code=True)
