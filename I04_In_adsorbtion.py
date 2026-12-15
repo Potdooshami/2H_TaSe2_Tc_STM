@@ -54,13 +54,13 @@ def _(mo, panel):
     2. **묶음 상자**. 성격이 같은 컨트롤은 `panel(제목, 내용)` 상자 하나로 묶고, 상자는 제목을 눌러 접을 수 있게 한다.
        위젯 안 컨트롤은 위젯 CSS `.lg-panel` 로 같은 모양을 만든다.
     3. **점진적 공개 (progressive disclosure)**. 세부 핸들은 상위 항목이 켜져 있을 때만 보인다.
-       예: r 슬라이더 ← 점 모양, 기저 두께·a₃ ← 기저, WSC 두께 ← WSC 하나 이상, 반복 ← 해당 WSC, offset/모양 ← 켜기 방식.
+       예: r 슬라이더 ← 점 모양, 기저 두께·a₃ ← 기저, WSC 두께 ← WSC 하나 이상, 반복 ← 해당 WSC, offset/모양 ← 켜기 방식, min/max 칸 · xywh 칸 (기준점 9앵커, 직교/격자 좌표, w, h) ← 캔버스 범위의 입력 방식.
     4. **한 줄 = 한 묶음**. 상위 체크박스와 그 세부 핸들은 같은 줄에 둔다 (비슷한 성질끼리 한 줄).
        예: 두께 줄 `WSC 두께 · 기저 두께`, `☑ WSC 1×1 · ☐ 반복 · ☑ 기저 a₁ · ☑ a₂ · ☐ a₃` (같은 줄 안에서는 이름을 반복하지 않음). 같은 구조의 줄이 여러 개면 표처럼 열을 맞춤 (숨긴 칸도 자리는 유지). 여러 묶음에 공통인 핸들(WSC 두께)은 따로 한 줄.
     5. **참/거짓 UI 는 체크박스**. 스위치·알약 토글은 쓰지 않는다. 동작(모두 끄기, 클립보드 복사)만 버튼.
     6. **크기·두께는 격자상수 단위**. 원자 반지름, 결합·기저·WSC 두께는 xRng, yRng 에 무관하게 격자에 대한 비율이 같다.
     7. **켜기 방식과 시각화 보조도구는 독립**. 켜기 방식은 In 배치만 정하고, WSC 등 보조도구는 위젯 체크박스로 따로 켠다.
-    8. **그리기 순서 (아래 → 위)**: 결합선 < Se, Ta < In < 도메인 벽(DW) < WSC < 기저 벡터.
+    8. **그리기 순서 (아래 → 위)**: 결합선 < Se, Ta < In < 도메인 벽(DW) < WSC < 초격자 기저 (aᵢ′ < aᵢ″) < 1×1 기저 aᵢ < 사용자 화살표.
     9. **색**: Se `#fea400`, Ta `#00b0f0`, In `#a67573` · WSC 노랑, 기저 색 = 인덱스 (1 빨강, 2 초록, 3 파랑). 톤 = 초격자: 1×1 원색, √3×√3 딥톤, 2×2 파스텔톤. 실제 색은 **컬러 팔레트** 상자 (12색) 에서 바꿈 · WSC 1×1 초록, √3×√3 보라, 2×2 분홍.
        도메인 벽(DW) 은 그 벽에 수직인 기저의 색 (a₁ ⊥ 빨강, a₂ ⊥ 초록, a₃ ⊥ 파랑), 평행 5줄 (가운데 굵게). 킹크 = 육각형 (닿지 않는 벽의 색) + 흰 화살촉 (정육면체 아이콘), 중심 = 두 DW 교점. 볼텍스 = 같은 크기 정육각형 + 정삼각형 (볼텍스: 회색 육각형 + 검정 삼각형, 안티볼텍스: 검정 육각형 + 회색 삼각형), 중심 = 세 DW 교점, 부호 = 삼각형 방향 (◀ +1 / ▶ −1, 못 정하면 흐리게).
     10. **선택값 보존**. 코드를 고칠 때 UI 의 현재 선택값을 새 기본값(`value=`)으로 넣고,
@@ -68,6 +68,7 @@ def _(mo, panel):
        위젯 안 설정은 `LatticeGrid._STICKY_KEYS` 로 위젯을 새로 만들어도 유지된다.
     11. **확장 지점**. 켜기 방식 추가 = `LIT_MODES` 에 한 항목 (`offsets` 의 값이 `fn` 의 `off` 로 전달, `opt_label` 로 선택기 이름, `size=True` 면 크기 L 입력, `walls(off)` 를 주면 "DW 표시" 가 그 선분을 그림).
         점 모양 추가 = `SHAPE_OPTS` + 위젯 JS `SHAPES`.
+        화살표 추가 = 시각화 보조도구의 "화살표" 줄 (n₁, n₂, 종류) 또는 `grid.widget.add_arrow((n1, n2), "a2'")`. 시작점 n₁a₁ + n₂a₂, 종류 aᵢ / aᵢ′ / aᵢ″, 색 = 컬러 팔레트.
     """), open=False)
 
 
@@ -127,18 +128,100 @@ def _(anywidget, mo, panel, traitlets):
 
 
 @app.cell
-def _(mo, panel):
-    # 표시 범위 (직교 좌표, 격자상수 단위): 숫자 직접 입력 (min, max)
-    xMin_ui = mo.ui.number(value=-10.0, step=0.5, label="min")
-    xMax_ui = mo.ui.number(value=10.0, step=0.5, label="max")
-    yMin_ui = mo.ui.number(value=-10.0, step=0.5, label="min")
-    yMax_ui = mo.ui.number(value=10.0, step=0.5, label="max")
-    panel("캔버스 범위", mo.vstack([
-        mo.hstack([mo.md("**xRng**"), xMin_ui, xMax_ui], justify="start", gap=1),
-        mo.hstack([mo.md("**yRng**"), yMin_ui, yMax_ui], justify="start", gap=1),
-    ]))
+def _(mo):
+    # 캔버스 범위 입력 (직교 좌표, 격자상수 단위). 입력 방식 2가지:
+    #   min/max : xRng, yRng 의 양 끝을 직접 입력
+    #   xywh    : 기준점 + 너비 w, 높이 h. 기준점이 프레임의 9개 앵커 (모서리 4, 변 가운데 4, 중심) 중 어디인지 고름.
+    #             기준점 좌표는 직교 (x, y) 또는 격자 계수 (n₁, n₂) -> n₁a₁ + n₂a₂ (화면에 보이는 격자점, 90° 회전 반영)
+    # (입력 상자는 아래 xRng, yRng 계산 셀이 그림: 방식에 따라 필요한 칸만 보임)
+    range_mode_ui = mo.ui.dropdown(options=["min/max", "xywh"], value="min/max", label="입력 방식")
+    xMin_ui = mo.ui.number(value=-5.0, step=0.5, label="min")
+    xMax_ui = mo.ui.number(value=5.0, step=0.5, label="max")
+    yMin_ui = mo.ui.number(value=-16.5, step=0.5, label="min")
+    yMax_ui = mo.ui.number(value=-1.0, step=0.5, label="max")
+    ANCHORS = {  # 앵커 이름 -> (fx, fy): 기준점이 프레임의 가로 왼쪽 0 ~ 오른쪽 1, 세로 아래 0 ~ 위 1 중 어디인가
+        "↖ 왼쪽 위": (0.0, 1.0), "↑ 위 가운데": (0.5, 1.0), "↗ 오른쪽 위": (1.0, 1.0),
+        "← 왼쪽 가운데": (0.0, 0.5), "· 중심": (0.5, 0.5), "→ 오른쪽 가운데": (1.0, 0.5),
+        "↙ 왼쪽 아래": (0.0, 0.0), "↓ 아래 가운데": (0.5, 0.0), "↘ 오른쪽 아래": (1.0, 0.0),
+    }
+    anchor_ui = mo.ui.dropdown(options=list(ANCHORS), value="· 중심", label="기준점")
+    anchor_basis_ui = mo.ui.dropdown(options=["직교 (x, y)", "격자 n₁a₁ + n₂a₂"], value="직교 (x, y)", label="좌표")
+    ax_ui = mo.ui.number(value=0.0, step=0.5)  # 기준점 x (직교) 또는 n₁ (격자)
+    ay_ui = mo.ui.number(value=-8.75, step=0.5)  # 기준점 y (직교) 또는 n₂ (격자)
+    w_ui = mo.ui.number(value=10.0, start=0.5, step=0.5)
+    h_ui = mo.ui.number(value=15.5, start=0.5, step=0.5)
+    return (
+        ANCHORS,
+        anchor_basis_ui,
+        anchor_ui,
+        ax_ui,
+        ay_ui,
+        h_ui,
+        range_mode_ui,
+        w_ui,
+        xMax_ui,
+        xMin_ui,
+        yMax_ui,
+        yMin_ui,
+    )
 
-    return xMax_ui, xMin_ui, yMax_ui, yMin_ui
+
+@app.cell(hide_code=True)
+def _(
+    ANCHORS,
+    anchor_basis_ui,
+    anchor_ui,
+    ax_ui,
+    ay_ui,
+    h_ui,
+    mo,
+    np,
+    panel,
+    range_mode_ui,
+    rot_ui,
+    w_ui,
+    xMax_ui,
+    xMin_ui,
+    yMax_ui,
+    yMin_ui,
+):
+    # xRng, yRng 계산 + 캔버스 범위 입력 상자 (방식에 맞는 칸만 보임)
+    _lat = anchor_basis_ui.value.startswith("격자")
+    _note = ""
+    if range_mode_ui.value == "xywh":
+        _a, _b = ax_ui.value, ay_ui.value
+        if _lat:  # 격자 계수 -> 직교: n₁a₁ + n₂a₂ = (n₁ − n₂/2, n₂√3/2)
+            _x, _y = _a - _b / 2, _b * np.sqrt(3) / 2
+            if rot_ui.value:  # 90° 회전 (내용만 반시계로 돌림): 화면에 보이는 그 격자점 위치 (x, y) -> (−y, x)
+                _x, _y = -_y, _x
+                _note = " (90° 회전 반영)"
+        else:
+            _x, _y = _a, _b
+        _w, _h = abs(w_ui.value), abs(h_ui.value)
+        _fx, _fy = ANCHORS[anchor_ui.value]
+        _x0, _y0 = _x - _fx * _w, _y - _fy * _h  # 앵커가 (fx, fy) 인 프레임의 왼쪽 아래
+        xRng = (round(float(_x0), 9) + 0.0, round(float(_x0 + _w), 9) + 0.0)  # + 0.0: −0.0 표시 방지
+        yRng = (round(float(_y0), 9) + 0.0, round(float(_y0 + _h), 9) + 0.0)
+    else:
+        xRng = tuple(sorted((xMin_ui.value, xMax_ui.value)))  # min > max 로 넣어도 순서 정리
+        yRng = tuple(sorted((yMin_ui.value, yMax_ui.value)))
+
+    if range_mode_ui.value == "xywh":
+        _body = mo.vstack([
+            range_mode_ui,
+            mo.hstack([anchor_ui, anchor_basis_ui], justify="start", gap=1),
+            mo.hstack([mo.md("**n₁**" if _lat else "**x**"), ax_ui, mo.md("**n₂**" if _lat else "**y**"), ay_ui], justify="start", gap=1),
+            mo.hstack([mo.md("**w**"), w_ui, mo.md("**h**"), h_ui], justify="start", gap=1),
+            mo.md(f"<span style='color:#6b7280;font-size:13px'>→ xRng = ({xRng[0]:g}, {xRng[1]:g}), yRng = ({yRng[0]:g}, {yRng[1]:g}){_note}</span>"),
+        ])
+    else:
+        _body = mo.vstack([
+            range_mode_ui,
+            mo.hstack([mo.md("**xRng**"), xMin_ui, xMax_ui], justify="start", gap=1),
+            mo.hstack([mo.md("**yRng**"), yMin_ui, yMax_ui], justify="start", gap=1),
+        ])
+    panel("캔버스 범위", _body)
+    return xRng, yRng
 
 
 @app.cell(hide_code=True)
@@ -416,13 +499,6 @@ def _(LIT_MODES, lit_mode_ui, mo, panel):
 
 
 @app.cell(hide_code=True)
-def _(xMax_ui, xMin_ui, yMax_ui, yMin_ui):
-    xRng = tuple(sorted((xMin_ui.value, xMax_ui.value)))  # min > max 로 넣어도 순서 정리
-    yRng = tuple(sorted((yMin_ui.value, yMax_ui.value)))
-    return xRng, yRng
-
-
-@app.cell(hide_code=True)
 def _(np):
     A1 = np.array([1.0, 0.0])
     A2 = np.array([-0.5, np.sqrt(3) / 2])  # a1 과 120°
@@ -486,7 +562,7 @@ def _(lattice_points, xRng, yRng):
 
 
 @app.cell(hide_code=True)
-def _(A1, A2, anywidget, lattice_points, traitlets):
+def _(A1, A2, anywidget, lattice_points, np, traitlets):
     _ESM = r"""
     const NS = "http://www.w3.org/2000/svg";
     let UID = 0;
@@ -592,22 +668,23 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
       // 토글 바로 아래 줄: 시각화 요소별 세부 핸들. 해당 토글이 켜져 있을 때만 보임 (점진적 공개)
       const bar3 = document.createElement("div");
       bar3.className = "lg-bar lg-sub";
-      function mkRange(label, trait) {
+      function mkRange(label, trait, lim = [0.002, 0.1, 0.001], fmt = 3) {  // lim = [min, max, step], fmt = 표시 소수 자리
         const wrap = document.createElement("span");
         wrap.className = "lg-rng";
         const lab = document.createElement("span");
         lab.textContent = label;
         const inp = document.createElement("input");
-        Object.assign(inp, { type: "range", min: 0.002, max: 0.1, step: 0.001 });
+        Object.assign(inp, { type: "range", min: lim[0], max: lim[1], step: lim[2] });
         inp.className = "lg-range";
         const val = document.createElement("span");
         val.className = "lg-hover";
         inp.addEventListener("input", () => { model.set(trait, +inp.value); model.save_changes(); });
         wrap.append(lab, inp, val);
-        return { wrap, sync: () => { const v = +model.get(trait); inp.value = v; val.textContent = v.toFixed(3); } };
+        return { wrap, sync: () => { const v = +model.get(trait); inp.value = v; val.textContent = v.toFixed(fmt); } };
       }
       const rBasis = mkRange("기저 두께", "basis_w");  // 기저 토글에 종속
       const rWsc = mkRange("WSC 두께", "wsc_w");      // WSC 1×1 / 초격자 토글에 종속
+      const rLab = mkRange("라벨 크기", "label_fs", [0.08, 0.8, 0.01], 2);  // 기저·화살표 라벨 글자 크기 (격자상수 단위)
       // a₃ 표시 체크박스: 기저 체크박스 옆 (기저가 켜져 있을 때만 보임)
       const a3Lab = document.createElement("label");
       a3Lab.className = "lg-rng";
@@ -630,7 +707,7 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
       // 줄 단위 묶음: 상위 체크박스와 그 세부 핸들을 같은 줄에 (비슷한 성질끼리 한 줄)
       bar.replaceChildren(cnt, clr, bpill);  // 1줄: In 개수 · 모두 끄기 · 격자선
       const row = (...els) => { const r = document.createElement("div"); r.className = "lg-bar"; r.append(...els); return r; };
-      const rowWt = row(rWsc.wrap, rBasis.wrap);  // 두께 줄: WSC 두께 (WSC 켜짐) · 기저 두께 (기저 켜짐)
+      const rowWt = row(rWsc.wrap, rBasis.wrap, rLab.wrap);  // 두께 줄: WSC 두께 (WSC 켜짐) · 기저 두께 (기저 켜짐)
       bar3.className = "lg-rows";
       // WSC 3줄 = 표 (열 정렬): WSC · 반복 · 기저 1 · 기저 2 · 기저 3
       const wscGrid = document.createElement("div");
@@ -641,12 +718,330 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         w3pill, repBox.r3.l, r3bpill, a2pPill, a3pPill,       // WSC √3×√3 · 반복 · a₁′ · a₂′ · a₃′
         w2pill, repBox.r2.l, ...ppPills,                      // WSC 2×2 · 반복 · a₁″ · a₂″ · a₃″
       );
+      // 사용자 화살표: 시작점 (n₁, n₂) = n₁a₁ + n₂a₂ 와 종류 (aᵢ, aᵢ′, aᵢ″) 를 골라 추가. 목록의 × 로 삭제
+      const ARROW_KINDS = [["a1", "a₁"], ["a2", "a₂"], ["a3", "a₃"], ["a1p", "a₁′"], ["a2p", "a₂′"], ["a3p", "a₃′"],
+                           ["a1pp", "a₁″"], ["a2pp", "a₂″"], ["a3pp", "a₃″"]];
+      const ARROW_LAB = Object.fromEntries(ARROW_KINDS);
+      const AR_MAX = 400;  // 한 번에 추가할 수 있는 화살표 수 상한 (실수로 큰 범위를 넣는 것 방지)
+      function parseInts(s) {  // "-3, 0, 2" / "-3:2" / "0:10:2" / "[1 2 3]" -> 정수 배열, 잘못된 입력이면 null
+        const toks = String(s).replace(/[\[\]()]/g, " ").replace(/[−–]/g, "-").split(/[\s,;]+/).filter(Boolean);
+        if (!toks.length) return null;
+        const out = [];
+        for (const tk of toks) {
+          const p = tk.split(/:|\.\./);
+          if (p.length > 3 || !p.every(v => /^[+-]?\d+$/.test(v))) return null;
+          if (p.length === 1) { out.push(+p[0]); continue; }
+          const a = +p[0], b = +p[1], st = p.length === 3 ? Math.abs(+p[2]) : 1;
+          if (!st) return null;
+          const dir = b >= a ? 1 : -1;
+          for (let v = a; dir * (b - v) >= 0; v += dir * st) { out.push(v); if (out.length > AR_MAX) return out; }
+        }
+        return [...new Set(out)];
+      }
+      const arInfo = document.createElement("span");  // 몇 개가 추가될지 미리 보기
+      arInfo.className = "lg-arinfo";
+      function arCount() {
+        if (typeof arN2 === "undefined") return;
+        const L1 = parseInts(arN1.inp.value), L2 = parseInts(arN2.inp.value);
+        arN1.inp.classList.toggle("bad", !L1);
+        arN2.inp.classList.toggle("bad", !L2);
+        const k = L1 && L2 ? L1.length * L2.length : 0;
+        arInfo.textContent = !L1 || !L2 ? "입력 확인" : k > AR_MAX ? `${k}개 (최대 ${AR_MAX})` : k > 1 ? `${k}개` : "";
+        arInfo.classList.toggle("bad", !k || k > AR_MAX);
+        if (typeof arAdd !== "undefined") arAdd.disabled = !k || k > AR_MAX;
+      }
+      const mkNum = (lab) => {
+        const w = document.createElement("label");
+        w.className = "lg-chk";
+        const i = document.createElement("input");
+        // 정수 하나, 또는 리스트/범위: "-3, 0, 2" · "-3:2" (양 끝 포함) · "0:10:2" (간격) · "[-3, -1]" 도 됨
+        Object.assign(i, { type: "text", value: "0", placeholder: "-3:2, 5", title: "정수, 리스트 (-3, 0, 2), 범위 (-3:2 = -3 ~ 2, 0:10:2 = 2 간격)" });
+        i.className = "lg-num";
+        i.addEventListener("input", arCount);
+        w.append(document.createTextNode(lab), i);
+        w.inp = i;
+        return w;
+      };
+      const arTitle = document.createElement("span");
+      arTitle.className = "lg-chk";
+      arTitle.textContent = "화살표";
+      const arN1 = mkNum("n₁"), arN2 = mkNum("n₂");
+      const arSel = document.createElement("select");
+      arSel.className = "lg-sel";
+      for (const [v, lab] of ARROW_KINDS) { const o = document.createElement("option"); o.value = v; o.textContent = lab; arSel.append(o); }
+      const arAdd = document.createElement("button");
+      arAdd.className = "lg-btn";
+      arAdd.textContent = "추가";
+      arAdd.addEventListener("click", () => {
+        // n₁ 목록 × n₂ 목록의 모든 조합마다 화살표 하나 (한쪽이 값 하나면 그 값으로 고정)
+        const L1 = parseInts(arN1.inp.value), L2 = parseInts(arN2.inp.value);
+        if (!L1 || !L2 || L1.length * L2.length > AR_MAX) return;
+        const A = model.get("arrows") || [];
+        const row = A.length ? Math.max(...A.map(a => a.row || 0)) + 1 : 0, t = arSign.value + arSel.value;  // 추가할 때마다 새 줄(그룹)
+        const add = [];
+        for (const n of L1) for (const m of L2) add.push({ n, m, t, on: true, row });
+        model.set("arrows", [...A, ...add]);
+        model.save_changes();
+      });
+      const arList = document.createElement("div");  // 줄(row) 들을 세로로 쌓음 (화살표 입력 줄 아래 한 줄 전체)
+      arList.className = "lg-arlist";
+      const arSign = document.createElement("select");  // 부호: + (그대로) / − (반대 방향)
+      arSign.className = "lg-sel";
+      for (const [v, lab] of [["", "+"], ["-", "−"]]) { const o = document.createElement("option"); o.value = v; o.textContent = lab; arSign.append(o); }
+      const arLab = (t) => { const neg = t.startsWith("-"), b = neg ? t.slice(1) : t; return (neg ? "−" : "") + (ARROW_LAB[b] || b); };
+      // 캔버스 클릭으로 시작점 찍기: 켜면 새 그룹 하나를 열고, 격자점을 누를 때마다 지금 고른 부호·종류의 화살표를 그 그룹에 추가.
+      // 같은 점·같은 종류를 다시 누르면 그 화살표를 뺌. 찍는 동안 클릭은 In 켜기 대신 화살표 찍기. 버튼을 다시 누르거나 Esc 로 끝.
+      let arPick = null;  // null = 끔, 아니면 이번에 찍는 그룹의 row 번호
+      const arPickBtn = document.createElement("button");
+      arPickBtn.className = "lg-btn";
+      const setPick = (on) => {
+        const A = model.get("arrows") || [];
+        arPick = on ? (A.length ? Math.max(...A.map(a => a.row || 0)) + 1 : 0) : null;
+        arPickBtn.textContent = on ? "찍는 중 · 끝내기" : "클릭으로 찍기";
+        arPickBtn.classList.toggle("lg-picking-btn", on);
+        el.classList.toggle("lg-picking", on);
+      };
+      setPick(false);
+      arPickBtn.title = "켜면 그림의 격자점을 눌러 화살표 시작점을 찍음 (In 켜기 대신). 다시 누르거나 Esc 로 끝";
+      arPickBtn.addEventListener("click", () => setPick(arPick === null));
+      el.addEventListener("keydown", (e) => { if (e.key === "Escape" && arPick !== null) setPick(false); });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && arPick !== null && el.isConnected) setPick(false); });
+      function pickArrow(n, m) {
+        const A = model.get("arrows") || [], t = arSign.value + arSel.value;
+        const j = A.findIndex(a => (a.row || 0) === arPick && a.n === n && a.m === m && a.t === t);
+        arN1.inp.value = String(n);
+        arN2.inp.value = String(m);
+        arCount();
+        model.set("arrows", j >= 0 ? A.filter((_, i) => i !== j) : [...A, { n, m, t, on: true, row: arPick }]);
+        model.save_changes();
+      }
+      const arrowRow = row(arTitle, arN1, arN2, arSign, arSel, arAdd, arPickBtn, arInfo, arList);
+      arN1.inp.addEventListener("keydown", (e) => { if (e.key === "Enter") arAdd.click(); });
+      arN2.inp.addEventListener("keydown", (e) => { if (e.key === "Enter") arAdd.click(); });
+      // 화살표 목록 = 줄(row) 여러 개. 칩을 끌어다 놓아 순서를 바꾸거나 다른 줄로 옮김 (노션 블록처럼).
+      // 끄는 동안 줄 사이와 맨 아래에 점선 칸이 생기고, 거기에 놓으면 새 줄. 빈 줄은 자동으로 사라짐.
+      // 데이터: arrows[i].row (0, 1, 2, ...) = 줄 번호, 같은 줄 안의 순서 = arrows 목록 순서
+      let dragIdx = null;
+      const rowOf = (a) => a.row || 0;
+      function moveArrow(from, row, ref, after) {  // from 번째 화살표를 row 줄의 ref 칩 앞/뒤 (ref 없으면 그 줄 끝) 로
+        const A = [...(model.get("arrows") || [])];
+        if (from == null || from < 0 || from >= A.length) return;
+        const it = { ...A[from], row };
+        A.splice(from, 1);
+        let pos;
+        if (ref == null) {
+          let last = -1;
+          A.forEach((a, k) => { if (rowOf(a) === row) last = k; });
+          pos = last >= 0 ? last + 1 : A.length;
+        } else {
+          const r = ref - (ref > from ? 1 : 0);
+          pos = after ? r + 1 : r;
+        }
+        A.splice(pos, 0, it);
+        const rs = [...new Set(A.map(rowOf))].sort((p, q) => p - q);  // 줄 번호를 0, 1, 2, ... 로 다시 매김
+        const map = new Map(rs.map((v, k) => [v, k]));
+        model.set("arrows", A.map(a => ({ ...a, row: map.get(rowOf(a)) })));
+        model.save_changes();
+      }
+      // 그룹 합치기: (1) 그룹 번호를 눌러 여러 개 선택 -> 목록 위 "합치기" (가장 앞 그룹으로, 번호 순서대로 이어 붙임)
+      //             (2) 그룹 번호를 끌어 다른 그룹 위에 놓기 -> 놓은 그룹 뒤에 이어 붙임
+      let dragGrp = null;
+      const arSelRows = new Set();  // 선택한 그룹의 row 값 (화면 상태, 저장 안 함)
+      function commitArrows(A) {  // row 를 0, 1, 2, ... 로 다시 매기고 저장
+        const rs = [...new Set(A.map(rowOf))].sort((p, q) => p - q);
+        const map = new Map(rs.map((v, k) => [v, k]));
+        model.set("arrows", A.map(a => ({ ...a, row: map.get(rowOf(a)) })));
+        model.save_changes();
+      }
+      function mergeRows(order) {  // order[0] 그룹에 order[1..] 그룹을 차례로 이어 붙임
+        const target = order[0], rank = new Map(order.map((v, k) => [v, k]));
+        const T = (model.get("arrows") || []).map((a, i) => {
+          const r = rowOf(a), inM = rank.has(r);
+          return { a: inM ? { ...a, row: target } : a, nr: inM ? target : r, rk: inM ? rank.get(r) : 0, i };
+        });
+        T.sort((p, q) => p.nr - q.nr || p.rk - q.rk || p.i - q.i);
+        arSelRows.clear();
+        commitArrows(T.map(t => t.a));
+      }
+      const dragEnd = () => { dragIdx = null; dragGrp = null; arList.classList.remove("lg-dragging", "lg-dragging-grp"); };
+      function moveGroup(g, pos) {  // 그룹 g 를 pos (그룹 사이 칸의 row 값, 예: 2.5) 자리로 옮김
+        commitArrows((model.get("arrows") || []).map(a => rowOf(a) === g ? { ...a, row: pos } : a));
+      }
+      function mkGap(rowVal) {  // 줄 사이 / 맨 아래의 새 줄 칸 (끄는 동안만 보임)
+        const z = document.createElement("div");
+        z.className = "lg-gap";
+        z.addEventListener("dragover", (e) => { e.preventDefault(); z.classList.add("hot"); });
+        z.addEventListener("dragleave", () => z.classList.remove("hot"));
+        z.addEventListener("drop", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const f = dragIdx, g = dragGrp;
+          dragEnd();
+          if (g !== null) moveGroup(g, rowVal);  // 그룹 번호를 끌어 그룹 사이 칸에 놓음 = 그룹 순서 바꾸기
+          else moveArrow(f, rowVal);             // 칩을 놓음 = 그 자리에 새 그룹
+        });
+        return z;
+      }
+      function syncArrows() {  // 추가한 화살표 목록: 줄마다 "[☑] (n₁, n₂) 종류 ×" 칩
+        dragEnd();
+        arList.replaceChildren();
+        const A = model.get("arrows") || [];
+        const rows = [...new Set(A.map(rowOf))].sort((p, q) => p - q);
+        for (const v of [...arSelRows]) if (!rows.includes(v)) arSelRows.delete(v);
+        if (arSelRows.size) {  // 선택한 그룹이 있으면 맨 위에 합치기 막대
+          const bar = document.createElement("div");
+          bar.className = "lg-arbar";
+          const sel = rows.filter(v => arSelRows.has(v));
+          const lab = document.createElement("span");
+          lab.textContent = `그룹 ${sel.map(v => rows.indexOf(v) + 1).join(", ")} 선택`;
+          const mg = document.createElement("button");
+          mg.className = "lg-btn";
+          mg.textContent = `합치기 → 그룹 ${rows.indexOf(sel[0]) + 1}`;
+          mg.disabled = sel.length < 2;
+          mg.title = "선택한 그룹들을 가장 앞 그룹 하나로 (번호 순서대로 이어 붙임)";
+          mg.addEventListener("click", () => mergeRows(sel));
+          const cl = document.createElement("button");
+          cl.className = "lg-btn";
+          cl.textContent = "선택 해제";
+          cl.addEventListener("click", () => { arSelRows.clear(); syncArrows(); });
+          const all = document.createElement("button");
+          all.className = "lg-btn";
+          all.textContent = "모두 선택";
+          all.addEventListener("click", () => { rows.forEach(v => arSelRows.add(v)); syncArrows(); });
+          bar.append(lab, mg, all, cl);
+          arList.append(bar);
+        }
+        if (rows.length) arList.append(mkGap(rows[0] - 0.5));
+        for (const r of rows) {
+          const line = document.createElement("div");
+          line.className = "lg-arline";
+          const no = document.createElement("span");  // 줄 번호 (자동 줄바꿈과 진짜 줄을 구별)
+          no.className = "lg-arno";
+          no.textContent = String(rows.indexOf(r) + 1);
+          no.classList.toggle("sel", arSelRows.has(r));
+          no.title = "눌러서 선택 (합치기용) / 끌어서 다른 그룹 위에 놓으면 그 그룹에 합침";
+          no.addEventListener("click", () => { if (arSelRows.has(r)) arSelRows.delete(r); else arSelRows.add(r); syncArrows(); });
+          no.draggable = true;
+          no.addEventListener("dragstart", (e) => {
+            dragGrp = r;
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", "g" + r);
+            line.classList.add("lg-grp-drag");
+            requestAnimationFrame(() => arList.classList.add("lg-dragging", "lg-dragging-grp"));
+          });
+          no.addEventListener("dragend", () => { line.classList.remove("lg-grp-drag"); dragEnd(); });
+          // 그룹 전체: 표시 체크박스 (모두 켜짐 = 체크, 일부만 = 중간 상태) 와 삭제 버튼
+          const grp = A.filter(a => rowOf(a) === r), nOn = grp.filter(a => a.on !== false).length;
+          const gcb = document.createElement("input");
+          gcb.type = "checkbox";
+          gcb.className = "lg-gcb";
+          gcb.checked = nOn === grp.length;
+          gcb.indeterminate = nOn > 0 && nOn < grp.length;
+          gcb.title = "그룹 전체 표시";
+          gcb.addEventListener("change", () => {
+            const on = gcb.checked;
+            model.set("arrows", (model.get("arrows") || []).map(a => rowOf(a) === r ? { ...a, on } : a));
+            model.save_changes();
+          });
+          const gx = document.createElement("button");
+          gx.className = "lg-chip-x lg-gx";
+          gx.textContent = "×";
+          gx.title = "그룹 전체 삭제";
+          // 화살표 2개 이상: 첫 클릭에 버튼이 "삭제 K개?" 로 바뀌고, 3초 안에 한 번 더 누르면 삭제 (confirm 창은 쓰지 않음: 일부 브라우저 창에서 자동 취소됨)
+          gx.addEventListener("click", () => {
+            if (grp.length > 1 && !gx.classList.contains("arm")) {
+              gx.classList.add("arm");
+              gx.textContent = `삭제 ${grp.length}개?`;
+              gx.title = "한 번 더 누르면 그룹 전체 삭제";
+              setTimeout(() => { gx.classList.remove("arm"); gx.textContent = "×"; gx.title = "그룹 전체 삭제"; }, 3000);
+              return;
+            }
+            model.set("arrows", (model.get("arrows") || []).filter(a => rowOf(a) !== r));
+            model.save_changes();
+          });
+          const tail = document.createElement("span");  // 그룹 체크박스, 삭제 = 상자 맨 뒤 (오른쪽 끝)
+          tail.className = "lg-artail";
+          tail.append(gcb, gx);
+          line.append(no);
+          // 줄의 빈 곳에 놓으면 그 줄 끝으로
+          line.addEventListener("dragover", (e) => { e.preventDefault(); line.classList.add("hot"); });
+          line.addEventListener("dragleave", (e) => { if (!line.contains(e.relatedTarget)) line.classList.remove("hot"); });
+          line.addEventListener("drop", (e) => {
+            e.preventDefault();
+            const f = dragIdx, g = dragGrp;
+            dragEnd();
+            if (g !== null) { if (g !== r) mergeRows([r, g]); return; }  // 그룹 번호를 끌어다 놓음 = 합치기
+            moveArrow(f, r);
+          });
+          A.forEach((a, i) => {
+            if (rowOf(a) !== r) return;
+            const chip = document.createElement("span");
+            chip.className = "lg-chip";
+            chip.draggable = true;
+            chip.title = "끌어서 순서 바꾸기 / 줄 나누기";
+            const on = a.on !== false;  // 표시 여부 (없으면 표시)
+            chip.classList.toggle("lg-chip-off", !on);
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = on;
+            cb.title = "표시";
+            cb.addEventListener("change", () => {
+              const L = [...(model.get("arrows") || [])];
+              L[i] = { ...L[i], on: cb.checked };
+              model.set("arrows", L);
+              model.save_changes();
+            });
+            const txt = document.createElement("span");
+            txt.textContent = `(${a.n}, ${a.m}) ${arLab(a.t)}`;
+            const x = document.createElement("button");
+            x.className = "lg-chip-x";
+            x.textContent = "×";
+            x.title = "삭제";
+            x.addEventListener("click", () => {
+              const L = [...(model.get("arrows") || [])];
+              L.splice(i, 1);
+              model.set("arrows", L);
+              model.save_changes();
+            });
+            chip.addEventListener("dragstart", (e) => {
+              dragIdx = i;
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", String(i));
+              requestAnimationFrame(() => arList.classList.add("lg-dragging"));
+            });
+            chip.addEventListener("dragend", dragEnd);
+            const side = (e) => { const b = chip.getBoundingClientRect(); return e.clientX > b.left + b.width / 2; };  // true = 오른쪽 절반
+            chip.addEventListener("dragover", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const af = side(e);
+              chip.classList.toggle("ins-after", af);
+              chip.classList.toggle("ins-before", !af);
+            });
+            chip.addEventListener("dragleave", () => chip.classList.remove("ins-after", "ins-before"));
+            chip.addEventListener("drop", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (dragGrp !== null) { const g = dragGrp; dragEnd(); if (g !== r) mergeRows([r, g]); return; }
+              const af = side(e), f = dragIdx;
+              dragEnd();
+              if (f !== i) moveArrow(f, r, i, af);
+            });
+            chip.append(cb, txt, x);
+            line.append(chip);
+          });
+          line.append(tail);
+          arList.append(line, mkGap(r + 0.5));
+        }
+      }
       bar3.append(
         rowWt,
         wscGrid,
+        arrowRow,
       );
       function syncSub() {
         rBasis.sync();
+        rLab.sync();
         a3Box.checked = model.get("show_a3");
         rWsc.sync();
         for (const k in repBox) {
@@ -664,9 +1059,11 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         const PP = ["show_a1pp", "show_a2pp", "show_a3pp"];
         PP.forEach((t, i) => { ppPills[i].box.checked = model.get(t); });
         const b2 = PP.some(t => model.get(t));
-        rBasis.wrap.style.display = b || b3 || b2 ? "" : "none";  // 기저 두께: 1×1 / √3 기저 공통
+        const ar = (model.get("arrows") || []).length > 0;  // 사용자 화살표도 기저 두께·라벨 크기를 씀
+        rBasis.wrap.style.display = b || b3 || b2 || ar ? "" : "none";  // 기저 두께: 1×1 / √3 기저 공통
+        rLab.wrap.style.display = b || b3 || b2 || ar ? "" : "none";
         rWsc.wrap.style.display = w ? "" : "none";
-        rowWt.style.display = w || b || b3 || b2 ? "" : "none";
+        rowWt.style.display = w || b || b3 || b2 || ar ? "" : "none";
       }
       // 둘째 줄: 범례 (점 모양 / 반지름 / 3D 조작은 노트북 위쪽 셀의 marimo UI 에서)
       const bar2 = document.createElement("div");
@@ -847,8 +1244,8 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         for (const [v, col, id, lab] of vecs) {
           mk("line", { x1: 0, y1: 0, x2: v[0], y2: -v[1], stroke: col, "stroke-width": model.get("basis_w"),
             "marker-end": `url(#${uid + id})` }, basisG);
-          const t = mk("text", { x: v[0] * 1.12, y: -v[1] * 1.12 + 0.05, fill: col,
-            "font-size": 0.22, "text-anchor": "middle" }, basisG);
+          const t = mk("text", { x: v[0] * 1.12, y: -v[1] * 1.12 + 0.23 * model.get("label_fs"), fill: col,
+            "font-size": model.get("label_fs"), "text-anchor": "middle" }, basisG);
           t.textContent = lab;
         }
 
@@ -868,9 +1265,35 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
           for (const [v, col, id, lab] of vr3) {
             mk("line", { x1: 0, y1: 0, x2: v[0], y2: -v[1], stroke: col, "stroke-width": model.get("basis_w"),
               "marker-end": `url(#${uid + id})` }, basisR3G);
-            const t = mk("text", { x: v[0] * 1.1, y: -v[1] * 1.1 + 0.05, fill: col,
-              "font-size": 0.22, "text-anchor": "middle" }, basisR3G);
+            const t = mk("text", { x: v[0] * 1.1, y: -v[1] * 1.1 + 0.23 * model.get("label_fs"), fill: col,
+              "font-size": model.get("label_fs"), "text-anchor": "middle" }, basisR3G);
             t.textContent = lab;
+          }
+        }
+
+        // 사용자 화살표 (시각화 보조도구의 "화살표" 줄 / grid.widget.add_arrow): 시작점 n₁a₁ + n₂a₂, 벡터 = 종류. 색 = 컬러 팔레트
+        const arrowG = mk("g", { class: "lg-arrows", "pointer-events": "none" }, content);
+        {
+          const A = C.a1, B = C.a2, lin = (p, q) => [p * A[0] + q * B[0], p * A[1] + q * B[1]];
+          const VEC = {  // 종류 -> [(a₁, a₂ 계수), 팔레트 키, 화살촉 id, 기본색, 라벨]
+            a1: [[1, 0], "host_a1", "ar1", "#dc2626", "a₁"], a2: [[0, 1], "host_a2", "ar2", "#16a34a", "a₂"],
+            a3: [[-1, -1], "host_a3", "ar3", "#2563eb", "a₃"],
+            a1p: [[1, 2], "r3_a1", "ar4", "#dc2626", "a₁′"], a2p: [[-2, -1], "r3_a2", "ar5", "#16a34a", "a₂′"],
+            a3p: [[1, -1], "r3_a3", "ar6", "#2563eb", "a₃′"],
+            a1pp: [[2, 0], "r2_a1", "ar7", "#dc2626", "a₁″"], a2pp: [[0, 2], "r2_a2", "ar8", "#16a34a", "a₂″"],
+            a3pp: [[-2, -2], "r2_a3", "ar9", "#2563eb", "a₃″"],
+          };
+          for (const a of model.get("arrows") || []) {
+            if (a.on === false) continue;  // 목록에서 체크 해제 = 숨김
+            const neg = a.t.startsWith("-"), k = VEC[neg ? a.t.slice(1) : a.t];  // "-a2pp" = −a₂″
+            if (!k) continue;
+            const sg = neg ? -1 : 1;
+            const s = lin(a.n, a.m), v = lin(sg * k[0][0], sg * k[0][1]), col = pc(k[1], k[3]);
+            mk("line", { x1: s[0], y1: -s[1], x2: s[0] + v[0], y2: -(s[1] + v[1]), stroke: col,
+              "stroke-width": model.get("basis_w"), "marker-end": `url(#${uid + k[2]})` }, arrowG);
+            const t = mk("text", { x: s[0] + 1.12 * v[0], y: -(s[1] + 1.12 * v[1]) + 0.23 * model.get("label_fs"), fill: col,
+              "font-size": model.get("label_fs"), "text-anchor": "middle" }, arrowG);
+            t.textContent = (neg ? "−" : "") + k[4];
           }
         }
 
@@ -892,6 +1315,7 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
           const k = key(p.n, p.m);
           circles.set(k, c);
           c.addEventListener("click", () => {
+            if (arPick !== null) { pickArrow(p.n, p.m); return; }  // 화살표 시작점 찍는 중
             const lit = model.get("lit").map(([n, m]) => key(n, m));
             const s = new Set(lit);
             if (s.has(k)) s.delete(k); else s.add(k);
@@ -952,8 +1376,9 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
           if (vv.sign) mk("polygon", { points: [0, 1, 2].map(i => `${vx + r * Math.cos(t0 + i * 2 * Math.PI / 3)},${vy + r * Math.sin(t0 + i * 2 * Math.PI / 3)}`).join(" "), fill: vv.sign > 0 ? "#111827" : "#d1d5db", "stroke-linejoin": "round" }, dwG);
         }
         for (const k of WSC_KEYS) content.appendChild(wscG[k]);  // WSC (클릭은 통과)
-        content.appendChild(basisG);
-        content.appendChild(basisR3G);
+        content.appendChild(basisR3G);  // 초격자 기저 (aᵢ′, aᵢ″) 를 아래에
+        content.appendChild(basisG);    // 1×1 기저 (aᵢ) 를 그 위에 (aᵢ″ = 2aᵢ 와 겹쳐도 aᵢ 가 보이도록)
+        content.appendChild(arrowG);
         paint();
         if (pill) showBasis();
         showBonds();
@@ -1044,6 +1469,9 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
       model.on("change:bond_w", draw);
       model.on("change:wsc_w", draw);
       model.on("change:basis_w", draw);
+      model.on("change:label_fs", draw);
+      model.on("change:label_fs", syncSub);
+      model.on("change:arrows", syncSub);
       model.on("change:show_a3", draw);
       for (const t of ["show_basis", "show_a2", "show_a2p", "show_a1pp", "show_a2pp", "show_a3pp"]) { model.on("change:" + t, draw); model.on("change:" + t, syncSub); }
       model.on("change:show_basis_r3", draw);
@@ -1058,7 +1486,10 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
       model.on("change:points", draw);
       model.on("change:cfg", draw);
       model.on("change:shape", draw);
+      model.on("change:arrows", draw);
+      model.on("change:arrows", syncArrows);
       draw();
+      syncArrows();
       showBasis();
       syncSub();
       syncFold();
@@ -1079,6 +1510,9 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         model.off("change:bond_w", draw);
         model.off("change:wsc_w", draw);
         model.off("change:basis_w", draw);
+        model.off("change:label_fs", draw);
+        model.off("change:label_fs", syncSub);
+        model.off("change:arrows", syncSub);
         model.off("change:show_a3", draw);
         for (const t of ["show_basis", "show_a2", "show_a2p", "show_a1pp", "show_a2pp", "show_a3pp"]) { model.off("change:" + t, draw); model.off("change:" + t, syncSub); }
         model.off("change:show_basis_r3", draw);
@@ -1093,6 +1527,8 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         model.off("change:points", draw);
         model.off("change:cfg", draw);
         model.off("change:shape", draw);
+        model.off("change:arrows", draw);
+        model.off("change:arrows", syncArrows);
       };
     }
     export default { render };
@@ -1168,6 +1604,39 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
     .lg-In { display: none; cursor: pointer; vector-effect: non-scaling-stroke; fill: #a67573; stroke: #6b4442; stroke-width: 1px; }
     .lg-In.on { display: inline; }
     .lg-dot.lg-In { background: #a67573; border-color: #6b4442; }
+    .lg-num { width: 70px; font-size: 12px; padding: 2px 4px; border: 1px solid #d1d5db; border-radius: 6px; }
+    .lg-num.bad { border-color: #dc2626; background: #fef2f2; }
+    .lg-arinfo { font-size: 11px; color: #6b7280; }
+    .lg-picking-btn { background: #2563eb !important; color: #fff !important; border-color: #2563eb !important; }
+    .lg-picking .lg-site, .lg-picking .lg-In { cursor: crosshair; }
+    .lg-arinfo.bad { color: #dc2626; }
+    .lg-arlist { display: flex; flex-direction: column; gap: 2px; flex-basis: 100%; }
+    .lg-arline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 4px; border: 1px solid #e5e7eb; border-radius: 6px; min-height: 24px; }
+    .lg-arno { font-size: 10px; color: #6b7280; min-width: 14px; text-align: center; user-select: none; cursor: pointer;
+      border: 1px solid #d1d5db; border-radius: 4px; padding: 0 2px; }
+    .lg-arno:hover { border-color: #2563eb; color: #2563eb; }
+    .lg-arno.sel { background: #2563eb; color: #fff; border-color: #2563eb; }
+    .lg-arbar { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #1d4ed8; padding: 2px 4px;
+      background: #eff6ff; border-radius: 6px; }
+    .lg-grp-drag { opacity: 0.5; }
+    .lg-artail { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; padding-left: 6px; border-left: 1px solid #e5e7eb; }
+    .lg-gcb { width: 13px; height: 13px; margin: 0; }
+    .lg-gx.arm { color: #fff; background: #dc2626; border-radius: 4px; font-size: 11px; padding: 0 5px; }
+    .lg-arline.hot { background: #f0f7ff; }
+    .lg-gap { height: 4px; border-radius: 6px; }
+    .lg-dragging .lg-gap { height: 16px; border: 1px dashed #9ca3af; }
+    .lg-dragging .lg-gap::after { content: "+ 새 줄"; display: block; font-size: 10px; color: #9ca3af; line-height: 14px; padding-left: 6px; }
+    .lg-dragging-grp .lg-gap::after { content: "↕ 여기로 이동"; }
+    .lg-dragging .lg-gap.hot { border-color: #60a5fa; background: #eff6ff; }
+    .lg-chip[draggable=true] { cursor: grab; }
+    .lg-chip.ins-before { box-shadow: -3px 0 0 #2563eb; }
+    .lg-chip.ins-after { box-shadow: 3px 0 0 #2563eb; }
+    .lg-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; padding: 1px 4px 1px 8px;
+               border: 1px solid #e5e7eb; border-radius: 999px; background: #f9fafb; color: #374151; }
+    .lg-chip-x { border: none; background: none; color: #9ca3af; cursor: pointer; font-size: 13px; padding: 0 2px; }
+    .lg-chip-x:hover { color: #dc2626; }
+    .lg-chip input[type=checkbox] { width: 12px; height: 12px; margin: 0 2px 0 -3px; }
+    .lg-chip-off { color: #9ca3af; background: #fff; }
     """
 
 
@@ -1204,6 +1673,7 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         bond_w = traitlets.Float(0.025).tag(sync=True)  # 결합선 두께 (격자상수 단위)
         wsc_w = traitlets.Float(0.015).tag(sync=True)  # WSC 선 두께 (격자상수 단위, 위젯 안 핸들)
         basis_w = traitlets.Float(0.02).tag(sync=True)  # 기저 화살표 두께 (격자상수 단위, 위젯 안 핸들)
+        label_fs = traitlets.Float(0.22).tag(sync=True)  # 기저·화살표 라벨 글자 크기 (격자상수 단위, 위젯 안 핸들)
         # 위젯을 새로 만들어도 (켜기 방식/offset 변경 등) 유지할 값: 마지막 값을 클래스 공용 저장소에 기억
         show_a3 = traitlets.Bool(False).tag(sync=True)  # 기저 a₃ = −a₁−a₂ 표시
         show_a2 = traitlets.Bool(True).tag(sync=True)  # 기저 a₂ 표시 (a₁ 은 show_basis)
@@ -1214,12 +1684,40 @@ def _(A1, A2, anywidget, lattice_points, traitlets):
         show_a3p = traitlets.Bool(False).tag(sync=True)  # √3 기저 a₃′ = −a₁′−a₂′ = a₁−a₂ 표시
         show_basis_r3 = traitlets.Bool(False).tag(sync=True)  # √3×√3 기저 a₁′ = a₂−a₃, a₂′ = a₃−a₁
         _STICKY_KEYS = ("show_basis", "show_bonds", "show_wsc_host", "show_wsc_r3", "show_wsc_r2", "basis_w", "wsc_w", "show_a3", "show_basis_r3", "show_a3p", "show_a2", "show_a2p", "show_a1pp", "show_a2pp", "show_a3pp",
-                        "rep_host", "rep_r3", "rep_r2", "fold_tools")
+                        "rep_host", "rep_r3", "rep_r2", "fold_tools", "arrows", "label_fs")
         _sticky = {}
         show_hollow = traitlets.Bool(True).tag(sync=True)  # hollow 자리 점선 표식
         radii = traitlets.Dict().tag(sync=True)  # 원자 종별 반지름 {"pt": 일반 점, "Se": .., "Ta": ..}, 위젯 슬라이더로 조절
 
         rot90 = traitlets.Bool(False).tag(sync=True)  # 이미지 90° 회전 (반시계). 바꾸면 Python 이 좌표를 다시 계산
+        # 사용자 화살표 [{"n": n₁, "m": n₂, "t": 종류, "on": 표시 여부, "row": 목록의 줄 번호}], 시작점 = n₁a₁ + n₂a₂. 종류: a1..a3 (1×1), a1p..a3p (√3, ′), a1pp..a3pp (2×2, ″)
+        arrows = traitlets.List().tag(sync=True)
+        ARROW_KINDS = ("a1", "a2", "a3", "a1p", "a2p", "a3p", "a1pp", "a2pp", "a3pp")
+
+        def add_arrow(self, start, kind):
+            """화살표 추가. start = (n₁, n₂) -> 시작점 n₁a₁ + n₂a₂. n₁, n₂ 에 리스트/range 를 주면 모든 조합 (예: (range(-3, 3), 0)), [(n₁, n₂), ...] 도 됨. kind = "a2", "a2'", "a2''" (또는 "a2′", "a2″", "a_2p", "a2pp"), 앞에 "-" 면 반대 방향."""
+            k = str(kind).replace(" ", "").replace("_", "").replace("″", "''").replace("′", "'")
+            neg = k[:1] in ("-", "−")  # 앞에 - 를 붙이면 반대 방향: "-a2''" = −a₂″
+            if neg:
+                k = k[1:]
+            k = k.replace("''", "pp").replace("'", "p")
+            if k not in self.ARROW_KINDS:
+                raise ValueError(f"화살표 종류 {kind!r} 를 모릅니다. (−)a1~a3, a1'~a3', a1''~a3'' 중 하나")
+            # start: (n₁, n₂). 각 자리에 정수 또는 정수 리스트/range 가능 -> 모든 조합. 또는 [(n₁, n₂), ...] 목록.
+            if len(start) and all(isinstance(s, (tuple, list)) and len(s) == 2 for s in start) and not all(
+                    isinstance(s, (int, np.integer)) for s in start):
+                pairs = [tuple(s) for s in start]
+            else:
+                n1, n2 = start
+                L1 = [n1] if np.ndim(n1) == 0 else list(n1)
+                L2 = [n2] if np.ndim(n2) == 0 else list(n2)
+                pairs = [(a, b) for a in L1 for b in L2]
+            row = max((a.get("row", 0) for a in self.arrows), default=-1) + 1  # 추가할 때마다 새 줄(그룹)
+            t = ("-" if neg else "") + k
+            self.arrows = [*self.arrows, *({"n": int(a), "m": int(b), "t": t, "on": True, "row": row} for a, b in pairs)]
+
+        def clear_arrows(self):
+            self.arrows = []
 
         def __init__(self, pts, xRng, yRng, size=640, r_dot=0.09, pad=0.15, margin=1.0, lit=None, shape="circle",
                      wsc=None, rot90=False, sel=0.0):
