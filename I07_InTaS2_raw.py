@@ -370,7 +370,7 @@ def _(L_0113, kdisplacementmap, lockin_sig_px, np, qr3_0113, u_0113, z_0113):
     _off = np.array([np.angle((lockin_r3_undist[_i] * np.conj(lockin_r3_undist[0])).sum()) for _i in range(3)])
     lockin_r3_undist = lockin_r3_undist * np.exp(-1j * (_off - _off.mean()))[:, None, None]
     phi_r3_undist = np.angle(lockin_r3_undist)  # (i, y, x), -π ~ π
-    return (phi_r3_undist,)
+    return phi_r3_undist, z_undist
 
 
 @app.cell(hide_code=True)
@@ -452,6 +452,87 @@ def _(L_0113, a_colors, mask_r3, np, phi_r3, phi_r3_corr, plt):
         plt.cm.ScalarMappable(norm=plt.Normalize(-np.pi, np.pi), cmap="hsv"), ax=_axs[0], label="phase (rad)", shrink=0.9
     )
     _cb.set_ticks(_ticks, labels=_labels)
+    _fig
+
+
+@app.cell(hide_code=True)
+def _(L_0113, kdisplacementmap, np, q2x2_0113, qr3_0113, z_undist):
+    # 오른쪽 r3xr3 영역을 세 위상 상태로 세그멘테이션
+    # 세 상태는 서로 격자 벡터만큼 평행이동한 것이라 φ'_1, φ'_2, φ'_3 이 함께 ±2π/3 씩 다르다
+    # → 원점을 맞춘 세 lock-in 을 더한 S(r) 하나로 상태가 정해진다: arg S = 0, 2π/3, 4π/3 중 가장 가까운 것
+    from scipy.ndimage import binary_fill_holes, distance_transform_edt, gaussian_filter
+    from skimage.measure import label
+
+    sig_seg_nm = 0.3  # r3xr3 lock-in 의 평균 폭. 세 방향을 더하면 잡음이 줄어 위의 위상 맵(0.64 nm)보다 좁게 잡을 수 있다
+    sig_region_nm = 0.45  # 2x2 진폭의 평균 폭
+    _px = L_0113 / z_undist.shape[0]
+    _z = z_undist - gaussian_filter(z_undist, 1 / _px)  # 완만한 높낮이 제거
+
+
+    def _lockin(q, sig_nm):
+        return 2 * np.conj(kdisplacementmap(_z, q[::-1] * L_0113, sig_nm / _px))
+
+
+    # 1) r3xr3 영역: 2x2 진폭이 왼쪽 영역 값의 절반보다 큰 가장 큰 덩어리를 2x2 로 보고, 그 나머지
+    _amp_2x2 = np.mean([np.abs(_lockin(_q, sig_region_nm)) for _q in q2x2_0113], axis=0)
+    _lab = label(_amp_2x2 > np.median(_amp_2x2[:, : int(12 / _px)]) / 2, connectivity=1)
+    region_r3 = ~binary_fill_holes(_lab == np.bincount(_lab.ravel())[1:].argmax() + 1)  # (y, x)
+
+    # 2) 세 방향의 위상 원점을 맞춰 더하고, 세 상태가 arg S = 0, ±2π/3 에 오도록 전체 위상을 돌린다
+    _psi = np.array([_lockin(_q, sig_seg_nm) for _q in qr3_0113])
+    _off = np.array([np.angle((_psi[_i] * np.conj(_psi[0]))[region_r3].sum()) for _i in range(3)])
+    S_r3 = (_psi * np.exp(-1j * _off)[:, None, None]).mean(axis=0)
+    S_r3 = S_r3 * np.exp(-1j * np.angle((S_r3[region_r3] ** 3).sum()) / 3)
+
+    # 3) 픽셀마다 가장 가까운 상태 (0, 1, 2 = A, B, C). 이름은 임의이고 상태 사이의 차이만 의미가 있다
+    _state = np.array([(S_r3 * np.exp(-2j * np.pi * _k / 3)).real for _k in range(3)]).argmax(axis=0)
+
+    # 4) r3xr3 단위 세포 하나보다 작은 조각은 잡음으로 보고 가장 가까운 이웃 도메인에 합친다
+    _cell_px = 1 / np.abs(np.linalg.det(qr3_0113[:2])) / _px**2
+    _small = np.zeros_like(region_r3)
+    for _k in range(3):
+        _lab = label((_state == _k) & region_r3, connectivity=1)
+        _tiny = np.bincount(_lab.ravel()) < _cell_px
+        _tiny[0] = False
+        _small |= _tiny[_lab]
+    _near = distance_transform_edt(_small | ~region_r3, return_distances=False, return_indices=True)
+    seg_r3 = np.where(region_r3, _state[tuple(_near)], -1)  # (y, x). -1: 2x2 영역
+    return (seg_r3,)
+
+
+@app.cell(hide_code=True)
+def _(L_0113, np, plt, seg_r3, z_undist):
+    # 세그멘테이션 결과. 왼쪽: 토포그래피 위에 도메인 경계 / 오른쪽: 세 상태 A, B, C (색은 a1, a2, a3 의 RGB 와 무관)
+    from matplotlib.colors import ListedColormap
+    from matplotlib.patches import Patch
+
+    seg_colors = ["#e69f00", "#00a8a8", "#a050c8"]
+    _fig, _axs = plt.subplots(1, 2, figsize=(13, 6.6), sharex=True, sharey=True, layout="constrained")
+    _ext = [0, L_0113, L_0113, 0]
+    _c = (np.arange(seg_r3.shape[0]) + 0.5) * L_0113 / seg_r3.shape[0]
+    for _ax in _axs:
+        _ax.imshow(
+            z_undist, cmap="gray", extent=_ext, vmin=np.percentile(z_undist, 1), vmax=np.percentile(z_undist, 99.5)
+        )
+        _ax.set_xlabel("x (nm)")
+    for _k in range(3):
+        _axs[0].contour(_c, _c, seg_r3 == _k, levels=[0.5], colors="cyan", linewidths=0.8)
+    _axs[1].imshow(
+        np.ma.masked_less(seg_r3, 0), cmap=ListedColormap(seg_colors), vmin=-0.5, vmax=2.5,
+        extent=_ext, alpha=0.55, interpolation="nearest",
+    )
+    _frac = [(seg_r3 == _k).sum() / (seg_r3 >= 0).sum() for _k in range(3)]
+    _axs[1].legend(
+        handles=[
+            Patch(color=seg_colors[_k], label=f"{'ABC'[_k]}: {['0', '+2π/3', '-2π/3'][_k]}  ({_frac[_k]:.0%})")
+            for _k in range(3)
+        ],
+        loc="upper left", title="r3xr3 phase state (area)",
+    )
+    _axs[0].set_title("domain boundaries")
+    _axs[1].set_title("three r3xr3 phase states")
+    _axs[0].set_ylabel("y (nm)")
+    _axs[0].set(xlim=(0, L_0113), ylim=(L_0113, 0))
     _fig
 
 
