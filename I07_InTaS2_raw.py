@@ -497,7 +497,7 @@ def _(L_0113, kdisplacementmap, np, q2x2_0113, qr3_0113, z_undist):
         _small |= _tiny[_lab]
     _near = distance_transform_edt(_small | ~region_r3, return_distances=False, return_indices=True)
     seg_r3 = np.where(region_r3, _state[tuple(_near)], -1)  # (y, x). -1: 2x2 영역
-    return (seg_r3,)
+    return gaussian_filter, seg_r3
 
 
 @app.cell(hide_code=True)
@@ -534,6 +534,109 @@ def _(L_0113, np, plt, seg_r3, z_undist):
     _axs[0].set_ylabel("y (nm)")
     _axs[0].set(xlim=(0, L_0113), ylim=(L_0113, 0))
     _fig
+    return (seg_colors,)
+
+
+@app.cell(hide_code=True)
+def _(L_0113, gaussian_filter, np, q1x1_0113, seg_r3, u_0113, z_undist):
+    # 인듐 원자 라벨링: 밝은 점 하나를 In 원자 하나로 보고 모두 찾아 번호, 격자 좌표 (m, n), 구조를 붙인다
+    import pandas as pd
+    from scipy.ndimage import median_filter
+    from skimage.feature import peak_local_max
+
+    _N = z_undist.shape[0]
+    _px = L_0113 / _N
+
+    # 1) 원자 크기의 밝은 점만 남긴 이미지 (가우시안 0.08 nm - 0.25 nm) 의 극대점. 높이 문턱은 0 이라 약한 점도 버리지 않는다
+    _h = gaussian_filter(z_undist, 0.08 / _px) - gaussian_filter(z_undist, 0.25 / _px)
+    _pk = peak_local_max(_h, min_distance=3, threshold_abs=0, exclude_border=False)
+    _pk = _pk[np.lexsort((_pk[:, 1], _pk[:, 0]))]  # 번호 순서: 위에서 아래로, 같은 줄은 왼쪽부터
+
+    # 2) 극대점 주변 3x3 픽셀에 이차 곡면을 맞춰 픽셀보다 정밀한 위치를 구한다
+    _hp = np.pad(_h, 1, mode="edge")
+    _pos = []
+    for _y, _x in _pk:
+        _w = _hp[_y : _y + 3, _x : _x + 3]
+        _hxy = (_w[2, 2] + _w[0, 0] - _w[2, 0] - _w[0, 2]) / 4
+        _hess = [[_w[2, 1] + _w[0, 1] - 2 * _w[1, 1], _hxy], [_hxy, _w[1, 2] + _w[1, 0] - 2 * _w[1, 1]]]
+        _grad = [(_w[2, 1] - _w[0, 1]) / 2, (_w[1, 2] - _w[1, 0]) / 2]
+        _dy, _dx = np.clip(-np.linalg.solve(_hess, _grad), -0.5, 0.5)
+        _pos.append([_x + _dx + 0.5, _y + _dy + 0.5])
+    _pos = np.array(_pos) * _px  # (x, y), nm, 왜곡을 편 좌표
+    _iy, _ix = _pk.T
+    _edge = ((_pk <= 1) | (_pk >= _N - 2)).any(axis=1)  # 이미지 가장자리에서 잘린 점
+
+    # 3) 가장 가까운 1x1 격자점 (m, n): q_1·r = m + 상수, q_2·r = n + 상수
+    _f = _pos @ q1x1_0113[:2].T
+    _o = np.angle(np.exp(2j * np.pi * _f[~_edge]).mean(axis=0)) / (2 * np.pi)
+    _mn = np.round(_f - _o).astype(int)
+    _res = np.linalg.norm((_f - _o - _mn) @ np.linalg.inv(q1x1_0113[:2]).T, axis=1)  # 격자점에서 벗어난 거리, nm
+
+    # 4) 구조: 2x2 또는 √3 상태 A, B, C. √3 격자의 세 부격자는 (m + 2n) mod 3 으로 구분된다 (q'_1 = (q_1 + 2 q_2) / 3)
+    _seg = seg_r3[_iy, _ix]
+    _sub = (_mn[:, 0] + 2 * _mn[:, 1]) % 3
+    _par = (_mn[:, 0] % 2) * 2 + _mn[:, 1] % 2
+    _ok = np.zeros(len(_pos), bool)  # 자기 구조의 부격자 위에 있는가
+    for _k in range(-1, 3):
+        _s = _par if _k < 0 else _sub
+        _in = _seg == _k
+        _ok |= _in & (_s == np.bincount(_s[_in & ~_edge]).argmax())
+
+    # 5) 의심스러운 점 표시: 흡착물 (주변보다 60 pm 넘게 높음) / 부격자가 안 맞음 / 격자점에서 0.1 nm 넘게 벗어남 / 이미지 가장자리
+    _high = (z_undist - median_filter(z_undist, int(3 / _px)))[_iy, _ix] > 60e-12
+    atoms_In = pd.DataFrame({
+        "id": np.arange(1, len(_pos) + 1),
+        "structure": np.array(["A", "B", "C", "2x2"])[_seg],
+        "m": _mn[:, 0],
+        "n": _mn[:, 1],
+        "x_nm": _pos[:, 0].round(3),
+        "y_nm": _pos[:, 1].round(3),
+        "x_raw_nm": (_pos[:, 0] + u_0113[0][_iy, _ix]).round(3),  # 원본 이미지에서의 위치: r + u(r)
+        "y_raw_nm": (_pos[:, 1] + u_0113[1][_iy, _ix]).round(3),
+        "z_pm": (gaussian_filter(z_undist, 1)[_iy, _ix] * 1e12).round(1),
+        "offset_pm": (_res * 1e3).round(0),
+        "flag": np.select(
+            [_edge, _high, ~_ok, _res > 0.1], ["edge", "adsorbate", "wrong sublattice", "off site"], default=""
+        ),
+    })
+    return (atoms_In,)
+
+
+@app.cell(hide_code=True)
+def _(L_0113, atoms_In, mo, np, seg_colors, z_undist):
+    # 라벨링 결과. 휠로 확대하고 점 위에 마우스를 올리면 번호, 격자 좌표, 구조가 보인다. 범례를 누르면 구조별로 켜고 끌 수 있다
+    # 원 = In 원자, 빨간 테두리 = 의심스러운 점 (flag 가 있는 점 중 가장자리 제외), 흐린 점 = 이미지 가장자리
+    import plotly.graph_objects as go
+    from PIL import Image
+
+    _lo, _hi = np.percentile(z_undist, [0.5, 99.7])
+    _img = Image.fromarray((np.clip((z_undist - _lo) / (_hi - _lo), 0, 1) * 255).astype(np.uint8)).resize(
+        (1024, 1024), Image.Resampling.BICUBIC
+    )
+    _fig = go.Figure()
+    _fig.add_layout_image(
+        source=_img, xref="x", yref="y", x=0, y=0, sizex=L_0113, sizey=L_0113, sizing="stretch", layer="below"
+    )
+    for _name, _color in zip(["2x2", "A", "B", "C"], ["#7ed957", *seg_colors]):
+        _d = atoms_In[atoms_In["structure"] == _name]
+        _bad = ~_d["flag"].isin(["", "edge"])
+        _fig.add_trace(go.Scattergl(
+            x=_d["x_nm"], y=_d["y_nm"], mode="markers", name=f"{_name} ({len(_d)})",
+            marker=dict(
+                size=6, color=_color, opacity=np.where(_d["flag"] == "edge", 0.4, 1.0),
+                line=dict(color=np.where(_bad, "red", "black"), width=np.where(_bad, 2, 0.5)),
+            ),
+            customdata=_d[["id", "structure", "m", "n", "z_pm", "flag"]],
+            hovertemplate="<b>In #%{customdata[0]}</b>  %{customdata[1]}<br>(m, n) = (%{customdata[2]}, %{customdata[3]})"
+            "<br>x = %{x:.2f}, y = %{y:.2f} nm<br>z = %{customdata[4]} pm  %{customdata[5]}<extra></extra>",
+        ))
+    _fig.update_xaxes(range=[0, L_0113], title="x (nm)", showgrid=False, zeroline=False, constrain="domain")
+    _fig.update_yaxes(range=[L_0113, 0], title="y (nm)", showgrid=False, zeroline=False, scaleanchor="x", constrain="domain")
+    _fig.update_layout(
+        width=850, height=850, title=f"In atoms: {len(atoms_In)}", dragmode="pan", template="plotly_white",
+        legend=dict(orientation="h", y=1.04, x=0, itemsizing="constant"), margin=dict(l=50, r=20, t=90, b=50),
+    )
+    mo.vstack([mo.ui.plotly(_fig, config={"scrollZoom": True}), mo.ui.table(atoms_In, page_size=10, selection=None)])
 
 
 if __name__ == "__main__":
