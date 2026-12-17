@@ -681,6 +681,7 @@ def _(
 ):
     # 두 분류의 결과. 왼쪽: 2x2 의 네 상태 / 오른쪽: √3x√3 의 세 상태. 확대와 이동은 두 그림이 함께 움직인다
     # 한 도메인 안에서는 그 구조에 맞는 분류의 색이 한 가지로 나오고, 맞지 않는 분류에서는 여러 색이 번갈아 나온다
+    # 검은 x: flag 가 있는 원자 (가장자리, 흡착물, 부격자 불일치, 격자점에서 벗어남). 범례의 상태별 개수에는 넣지 않는다
     from plotly.subplots import make_subplots
 
     _lo, _hi = np.percentile(z_undist, [0.5, 99.7])
@@ -699,13 +700,17 @@ def _(
         _fig.add_layout_image(
             source=_img, x=0, y=0, sizex=L_0113, sizey=L_0113, sizing="stretch", layer="below", row=1, col=_c
         )
-        for _s, _color in zip(_states, _colors):
-            _d = atoms_class[atoms_class[_col] == _s]
+        _flagged = atoms_class["flag"] != ""
+        for _s, _color in zip([*_states, "flagged"], [*_colors, "black"]):
+            _x = _s == "flagged"
+            _d = atoms_class[_flagged if _x else (atoms_class[_col] == _s) & ~_flagged]
             _fig.add_trace(go.Scattergl(
                 x=_d["x_nm"], y=_d["y_nm"], mode="markers", name=f"{_s}  [{len(_d)}]",
                 legend="legend" if _c == 1 else "legend2",
+                legendgroup="flagged" if _x else f"{_col} {_s}", showlegend=not (_x and _c == 1),  # x 는 범례 하나로 두 그림을 함께 켜고 끈다
                 marker=dict(
-                    size=5, color=_color, opacity=np.where(_d["flag"] == "", 1.0, 0.4), line=dict(color="black", width=0.4)
+                    size=7 if _x else 5, color=_color, symbol="x" if _x else "circle",
+                    line=dict(color="white" if _x else "black", width=0.6 if _x else 0.4),  # 어두운 벽 위에서도 x 가 보이도록 얇은 흰 테두리
                 ),
                 customdata=_d[["id", "i", "j", "z2z2", "z3", "structure", "flag"]],
                 hovertemplate="<b>In #%{customdata[0]}</b>  i = %{customdata[1]}, j = %{customdata[2]}"
