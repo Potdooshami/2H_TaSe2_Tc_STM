@@ -637,6 +637,92 @@ def _(L_0113, atoms_In, mo, np, seg_colors, z_undist):
         legend=dict(orientation="h", y=1.04, x=0, itemsizing="constant"), margin=dict(l=50, r=20, t=90, b=50),
     )
     mo.vstack([mo.ui.plotly(_fig, config={"scrollZoom": True}), mo.ui.table(atoms_In, page_size=10, selection=None)])
+    return Image, go
+
+
+@app.cell(hide_code=True)
+def _(atoms_In, np):
+    # 모든 In 원자를 두 가지로 각각 분류한다 (어느 영역에 있든 두 라벨을 모두 붙인다)
+    # 원자 위치를 r = i a1 + j a2 + 원점 으로 쓰면 (q_1·a2 = -1, q_2·a1 = +1 이므로 i = n, j = -m)
+    #   1) 2x2 (Z2 x Z2): (i mod 2, j mod 2) π. a1 이동 → 첫째 성분, a2 이동 → 둘째 성분, a3 = -a1 - a2 이동 → 둘 다 바뀐다
+    #   2) √3x√3 (Z3): (i + j) mod 3 · 2π/3. a1, a2, a3 어느 쪽으로 이동해도 +2π/3
+    # 원점은 임의로 고를 수 있다. 왼쪽 2x2 도메인이 (0, 0), 세그멘테이션의 A 도메인이 0 이 되는 격자점으로 잡는다
+    _i, _j = atoms_In["n"].to_numpy(), -atoms_In["m"].to_numpy()
+    _good = (atoms_In["flag"] == "").to_numpy()
+    _left = _good & (atoms_In["structure"] == "2x2").to_numpy()
+    _A = _good & (atoms_In["structure"] == "A").to_numpy()
+    _i0, _j0 = max(
+        np.ndindex(6, 6),
+        key=lambda _s: (((_i - _s[0]) % 2 == 0) & ((_j - _s[1]) % 2 == 0))[_left].mean()
+        + ((_i + _j - _s[0] - _s[1]) % 3 == 0)[_A].mean(),
+    )
+    _i, _j = _i - _i0, _j - _j0
+
+    names_z2z2 = ["(0,0)", "(π,0)", "(0,π)", "(π,π)"]
+    names_z3 = ["0", "2π/3", "4π/3"]
+    atoms_class = atoms_In[["id", "x_nm", "y_nm", "structure", "flag"]].assign(
+        i=_i, j=_j, z2z2=np.array(names_z2z2)[_i % 2 + 2 * (_j % 2)], z3=np.array(names_z3)[(_i + _j) % 3]
+    )
+    return atoms_class, names_z2z2, names_z3
+
+
+@app.cell(hide_code=True)
+def _(
+    Image,
+    L_0113,
+    atoms_class,
+    go,
+    mo,
+    names_z2z2,
+    names_z3,
+    np,
+    seg_colors,
+    z_undist,
+):
+    # 두 분류의 결과. 왼쪽: 2x2 의 네 상태 / 오른쪽: √3x√3 의 세 상태. 확대와 이동은 두 그림이 함께 움직인다
+    # 한 도메인 안에서는 그 구조에 맞는 분류의 색이 한 가지로 나오고, 맞지 않는 분류에서는 여러 색이 번갈아 나온다
+    from plotly.subplots import make_subplots
+
+    _lo, _hi = np.percentile(z_undist, [0.5, 99.7])
+    _img = Image.fromarray((np.clip((z_undist - _lo) / (_hi - _lo), 0, 1) * 255).astype(np.uint8)).resize(
+        (1024, 1024), Image.Resampling.BICUBIC
+    )
+    _fig = make_subplots(
+        1, 2, shared_xaxes="all", shared_yaxes="all", horizontal_spacing=0.03,
+        subplot_titles=["2×2 : Z2 × Z2 (4 states)", "√3×√3 : Z3 (3 states)"],
+    )
+    _schemes = [
+        ("z2z2", names_z2z2, ["#f0e442", "#ff7f0e", "#17becf", "#e377c2"]),
+        ("z3", names_z3, seg_colors),
+    ]
+    for _c, (_col, _states, _colors) in enumerate(_schemes, start=1):
+        _fig.add_layout_image(
+            source=_img, x=0, y=0, sizex=L_0113, sizey=L_0113, sizing="stretch", layer="below", row=1, col=_c
+        )
+        for _s, _color in zip(_states, _colors):
+            _d = atoms_class[atoms_class[_col] == _s]
+            _fig.add_trace(go.Scattergl(
+                x=_d["x_nm"], y=_d["y_nm"], mode="markers", name=f"{_s}  [{len(_d)}]",
+                legend="legend" if _c == 1 else "legend2",
+                marker=dict(
+                    size=5, color=_color, opacity=np.where(_d["flag"] == "", 1.0, 0.4), line=dict(color="black", width=0.4)
+                ),
+                customdata=_d[["id", "i", "j", "z2z2", "z3", "structure", "flag"]],
+                hovertemplate="<b>In #%{customdata[0]}</b>  i = %{customdata[1]}, j = %{customdata[2]}"
+                "<br>2×2: %{customdata[3]}<br>√3×√3: %{customdata[4]}"
+                "<br>domain: %{customdata[5]}  %{customdata[6]}<extra></extra>",
+            ), row=1, col=_c)
+    _fig.update_xaxes(range=[0, L_0113], title="x (nm)", showgrid=False, zeroline=False, constrain="domain")
+    _fig.update_yaxes(range=[L_0113, 0], showgrid=False, zeroline=False, constrain="domain")
+    _fig.update_yaxes(scaleanchor="x", col=1)
+    _fig.update_yaxes(scaleanchor="x2", col=2)
+    _fig.update_yaxes(title="y (nm)", col=1)
+    _leg = dict(orientation="h", yanchor="top", y=-0.1, itemsizing="constant")
+    _fig.update_layout(
+        width=1040, height=700, dragmode="pan", template="plotly_white", margin=dict(l=50, r=10, t=40, b=90),
+        legend=dict(x=0, **_leg), legend2=dict(x=0.515, **_leg),
+    )
+    mo.vstack([mo.ui.plotly(_fig, config={"scrollZoom": True}), mo.ui.table(atoms_class, page_size=10, selection=None)])
 
 
 if __name__ == "__main__":
