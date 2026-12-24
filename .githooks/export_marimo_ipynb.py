@@ -5,7 +5,7 @@
     python .githooks/export_marimo_ipynb.py --all      # 저장소의 모든 marimo 노트북
     python .githooks/export_marimo_ipynb.py I05_order_parameter_space.py ...
 
-결과는 ipynb/<상대경로>.ipynb 에 저장되고, 훅 모드에서는 git add 까지 한다.
+결과는 원본 .py 바로 옆에 같은 이름의 .ipynb 로 저장되고, 훅 모드에서는 git add 까지 한다.
 노트북을 실제로 실행해서 출력(그림)을 넣는다(--include-outputs). 실행이 실패하거나
 너무 오래 걸리면 코드만 담은 ipynb 로 대신 저장한다.
 환경변수 SKIP_IPYNB=1 이면 아무것도 하지 않는다.
@@ -18,7 +18,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT_DIR = ROOT / "ipynb"
 TIMEOUT_S = 600  # 노트북 하나당 실행 제한 시간
 
 
@@ -58,8 +57,7 @@ def all_notebooks() -> list[Path]:
 
 def export(nb: Path) -> Path:
     rel = nb.relative_to(ROOT)
-    out = (OUT_DIR / rel).with_suffix(".ipynb")
-    out.parent.mkdir(parents=True, exist_ok=True)
+    out = nb.with_suffix(".ipynb")  # 원본 .py 와 같은 폴더
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "MPLBACKEND": "Agg"}
     base = [*marimo_exe(), "export", "ipynb", str(rel), "-o", str(out), "-f"]
     print(f"[ipynb] {rel} -> {out.relative_to(ROOT)} (실행 중...)", flush=True)
