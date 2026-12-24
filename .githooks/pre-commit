@@ -1,0 +1,7 @@
+#!/bin/sh
+# 스테이징된 marimo 노트북을 ipynb/ 로 내보내고 커밋에 함께 넣는다.
+# 건너뛰기: SKIP_IPYNB=1 git commit ...
+ROOT="$(git rev-parse --show-toplevel)"
+PY="$ROOT/2Hvenv/Scripts/python.exe"
+[ -x "$PY" ] || PY=python
+exec "$PY" "$ROOT/.githooks/export_marimo_ipynb.py"
