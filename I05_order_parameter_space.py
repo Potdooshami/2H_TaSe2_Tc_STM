@@ -31,39 +31,6 @@ def _():
     return CellComplex, pd
 
 
-@app.cell(hide_code=True)
-def _(CellComplex, mo, pd):
-    # 예제: 정삼각형 하나 (꼭짓점 3, 모서리 3, 면 1)
-    tri = CellComplex()
-    for _v in "ABC":
-        tri.add_cell(f"꼭짓점 {_v}", 0)
-    tri.add_cell("모서리 AB", 1, {"꼭짓점 B": 1, "꼭짓점 A": -1}, description="A에서 B로")
-    tri.add_cell("모서리 BC", 1, {"꼭짓점 C": 1, "꼭짓점 B": -1}, description="B에서 C로")
-    tri.add_cell("모서리 CA", 1, {"꼭짓점 A": 1, "꼭짓점 C": -1}, description="C에서 A로")
-    tri.add_cell("면 ABC", 2, {"모서리 AB": 1, "모서리 BC": 1, "모서리 CA": 1}, description="반시계 방향")
-
-    _f = tri.cell("면 ABC")
-    _c = 2 * tri.cell("모서리 AB") - tri.cell("모서리 CA")
-
-    def _table(cc, n):
-        return pd.DataFrame(cc.boundary_matrix(n), index=cc.cells[n - 1], columns=cc.cells[n])
-
-    mo.vstack([
-        mo.md(f"""
-    **{tri}**
-
-    - ∂[면 ABC] = `{_f.boundary()}`
-    - ∂∂[면 ABC] = `{_f.boundary().boundary()}`
-    - c = `{_c}`, ∂c = `{_c.boundary()}`
-    - validate() = `{tri.validate()}`, χ = V − E + F = `{tri.euler_characteristic()}`
-    """),
-        mo.hstack([
-            mo.vstack([mo.md("**∂₁** (행: 0-셀, 열: 1-셀)"), _table(tri, 1)]),
-            mo.vstack([mo.md("**∂₂** (행: 1-셀, 열: 2-셀)"), _table(tri, 2)]),
-        ], justify="start", gap=2),
-    ])
-
-
 @app.cell
 def _(CellComplex, mo, pd):
     # In 흡착 √3×√3 질서변수 공간의 셀 복합체
@@ -104,7 +71,7 @@ def _(CellComplex, mo, pd):
     mo.vstack([
         mo.md(f"**{cops}**, validate() = `{cops.validate()}`, χ = `{cops.euler_characteristic()}`"),
         pd.DataFrame(
-            [(_n, _l, str(cops.cell(_l).boundary()), cops.description(_l)) for _n in (1, 2) for _l in cops.cells[_n]],
+            [(_n, _l, str(cops.cell(_l).boundary()), cops.description(_l)) for _n in (0, 1, 2) for _l in cops.cells[_n]],
             columns=["차원", "셀", "경계 ∂", "설명"],
         ),
     ])
