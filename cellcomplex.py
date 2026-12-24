@@ -13,6 +13,12 @@
     · n ≥ 2 : ∂ₙ₋₁ ∂ₙ = 0.
   새 셀은 위 차원 행렬에 0 행으로만 들어가므로, 모든 추가 뒤에도 ∂∂ = 0 이 유지된다.
 - 여기서 하는 검사는 "사슬 복합체로서 올바른가" 까지다. 기하적 실현 가능성은 보지 않는다.
+
+자기동형 (automorphism)
+    사슬 수준의 정의를 쓴다. 각 차원 n 마다 셀의 부호 있는 순열 Pₙ (σ ↦ ε_σ·φ(σ)) 을 잡고,
+        Dₙ Pₙ = Pₙ₋₁ Dₙ   (모든 n)
+    을 만족하면 자기동형이다. 0-셀의 부호는 +1 로 둔다 (증강 ε 를 보존, 꼭짓점은 꼭짓점으로).
+    경계가 0 인 셀이 위 차원과도 이어져 있지 않으면 그 셀의 방향만 뒤집는 것도 하나로 센다.
 """
 
 from __future__ import annotations
@@ -312,6 +318,65 @@ class CellComplex:
         if errs:
             raise ValueError("; ".join(errs))
         return True
+
+    # ---- 자기동형 ----
+    def automorphisms(self):
+        """사슬 자기동형을 하나씩 돌려준다 (생성기).
+
+        각 자기동형은 {라벨: (상 라벨, 부호)} 사전이다. 예) "Rab": ("Gab", -1) 은 Rab ↦ −Gab.
+        차원이 낮은 셀부터 차례로 상을 정하고, n-셀 σ 의 상 τ 는
+            Pₙ₋₁ (∂σ) = ε_σ · ∂τ
+        를 만족하는 아직 쓰이지 않은 n-셀 중에서 고른다 (되추적 탐색).
+        셀 수가 많고 경계가 같은 셀이 많으면 경우의 수가 크게 늘 수 있다.
+        """
+        dims = sorted(n for n, c in self.cells.items() if c)
+        order = [(n, i) for n in dims for i in range(self.size(n))]
+        phi = {n: [-1] * self.size(n) for n in dims}
+        eps = {n: [0] * self.size(n) for n in dims}
+        used = {n: [False] * self.size(n) for n in dims}
+
+        # 경계 열 벡터 → 그 경계를 가진 셀 번호들
+        cols = {}
+        for n in dims:
+            if n == 0:
+                continue
+            D = self._D(n)
+            idx = {}
+            for j in range(self.size(n)):
+                idx.setdefault(D[:, j].tobytes(), []).append(j)
+            cols[n] = (D, idx)
+
+        def candidates(n, i):
+            if n == 0:
+                return [(j, 1) for j in range(self.size(0)) if not used[0][j]]
+            D, idx = cols[n]
+            col = D[:, i]
+            v = np.zeros(self.size(n - 1), dtype=np.int64)
+            for k in np.flatnonzero(col):
+                v[phi[n - 1][k]] += eps[n - 1][k] * col[k]
+            out = [(j, 1) for j in idx.get(v.tobytes(), []) if not used[n][j]]
+            out += [(j, -1) for j in idx.get((-v).tobytes(), []) if not used[n][j]]
+            return out  # v = 0 이면 같은 셀이 부호 ±1 로 두 번 나온다
+
+        def search(k):
+            if k == len(order):
+                yield {
+                    self.cells[n][i]: (self.cells[n][phi[n][i]], eps[n][i])
+                    for n, i in order
+                }
+                return
+            n, i = order[k]
+            for j, s in candidates(n, i):
+                phi[n][i], eps[n][i], used[n][j] = j, s, True
+                yield from search(k + 1)
+                used[n][j] = False
+            phi[n][i], eps[n][i] = -1, 0
+
+        yield from search(0)
+
+    def count_automorphisms(self) -> int:
+        """사슬 자기동형의 개수 (항등사상 포함)."""
+        return sum(1 for _ in self.automorphisms())
 
     def euler_characteristic(self) -> int:
         return sum((-1) ** n * len(c) for n, c in self.cells.items())
