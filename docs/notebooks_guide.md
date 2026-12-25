@@ -12,4 +12,5 @@ This guide provides a high-level summary of the Jupyter Notebooks indexed from *
 | **Group F**<br>(F01–F03) | 2026.07.01 – 2026.07.31 | ICDW project(main-holding) |
 | **Group G**<br>(G01–G02) | 2026.08.1 – 2026.08.28 | DWN project(rebuttal) |
 | **Group H**<br>(H01–H07) | 2026.08.01 – 2026.11.24 | ICDW unhold, reexperiment, defence |
-| **Group I**<br>(I01–) | 2026.11.27 –  | after defence |
+| **Group I**<br>(I01–I07) | 2026.11.27 – 2026.12.24 | marimo migration, InTaS2(kick-off), ICDW(DW metrology) |
+| **Group J**<br>(J01–) | 2026.12.25 –  | DWN project(2nd round review) |
