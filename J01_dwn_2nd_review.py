@@ -29,12 +29,16 @@ def _():
         get_subtracted_patch,
     )
     from rgb_boundary import RgbBoundary
+    from heisenberg_mat import heisenberg_product, check_cZ, check_nCA
 
     return (
         RgbBoundary,
+        check_cZ,
+        check_nCA,
         cry_sup_wigner,
         cry_vortex_triangle,
         get_subtracted_patch,
+        heisenberg_product,
         pv_sup,
     )
 
@@ -156,10 +160,13 @@ def _(
     CopyButton,
     RgbBoundary,
     base64,
+    check_cZ,
+    check_nCA,
     cry_sup_wigner,
     cry_vortex_triangle,
     fig_to_png_b64,
     get_subtracted_patch,
+    heisenberg_product,
     io,
     mo,
     plt,
@@ -259,7 +266,27 @@ def _(
     plt.close(fig_folded)
 
     png_tex = tex_to_png(word_tex, dpi=TEX_DPI)
+
+    def charge_tex(word):
+        """Total charge q_C^{n_C} q_A^{n_A} from the Heisenberg-group product (heisenberg_mat).
+
+        Returns None when the product is not central (the boundary does not close)."""
+        q = heisenberg_product(word)
+        if check_cZ(q) is False:
+            return None
+        n_C, n_A = (int(round(float(n))) for n in check_nCA(q))
+        def _factor(name, n):
+            if n == 0:
+                return ""
+            return name if n == 1 else f"{name}^{{{n}}}"
+        body = " ".join(f for f in (_factor("q_C", n_C), _factor("q_A", n_A)) if f) or "1"
+        return f"Q = {body}"
+
+
+    q_tex = charge_tex(word)
+    png_q = tex_to_png(q_tex, dpi=TEX_DPI) if q_tex is not None else None
     copy_tex = mo.ui.anywidget(CopyButton(label="Copy image", png_b64=png_tex))
+    copy_q = mo.ui.anywidget(CopyButton(label="Copy image", png_b64=png_q)) if png_q else None
     copy_extended = mo.ui.anywidget(CopyButton(label="Copy image", png_b64=png_extended))
     copy_folded = mo.ui.anywidget(CopyButton(label="Copy image", png_b64=png_folded))
 
@@ -272,8 +299,13 @@ def _(
 
     mo.vstack([
         # show the word PNG at its natural size (TEX_DPI px per inch -> 100 px per inch on screen)
-        mo.hstack([mo.image(base64.b64decode(png_tex), width=_png_width(png_tex) * 100 / TEX_DPI), copy_tex],
-                  justify="center", align="center"),
+        mo.hstack([
+            mo.hstack([mo.image(base64.b64decode(png_tex), width=_png_width(png_tex) * 100 / TEX_DPI), copy_tex],
+                      align="center"),
+            (mo.hstack([mo.image(base64.b64decode(png_q), width=_png_width(png_q) * 100 / TEX_DPI), copy_q],
+                       align="center")
+             if png_q else mo.md("*total charge: not central (the boundary does not close)*")),
+        ], justify="center", align="center", gap=3),
         mo.hstack([
             mo.vstack([mo.image(base64.b64decode(png_extended), width=SHOW_PX), copy_extended], align="center"),
             mo.vstack([mo.image(base64.b64decode(png_folded), width=SHOW_PX), copy_folded], align="center"),
